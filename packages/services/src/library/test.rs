@@ -292,7 +292,10 @@ async fn updates_exclude_hidden_categories() {
     .await
     .unwrap();
 
-    assert_eq!(library_updates(&pool, 30).await.unwrap().len(), 1);
+    let updates = library_updates(&pool, 30).await.unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].new_count as usize, updates[0].chapters.len());
+    assert_eq!(updates[0].chapters[0].chapter_id, "c2");
 
     let secret = create_category(&pool, "Secret").await.unwrap();
     update_category_options(

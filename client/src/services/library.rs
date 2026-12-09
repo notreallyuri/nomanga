@@ -160,6 +160,26 @@ impl Library {
         });
     }
 
+    pub fn mark_chapters_read(
+        &self,
+        source_id: String,
+        manga_id: String,
+        chapter_ids: Vec<String>,
+    ) {
+        let library = *self;
+        spawn_local(async move {
+            let args = json!({
+                "sourceId": source_id,
+                "mangaId": manga_id,
+                "chapterIds": chapter_ids,
+            });
+            match ipc::call_unit("mark_chapters_read", args).await {
+                Ok(()) => library.refresh_updates(),
+                Err(err) => library.error.set(Some(err)),
+            }
+        });
+    }
+
     // Membership ------------------------------------------------------------
 
     pub fn add(&self, source_id: String, manga_id: String, total_chapters: Option<i32>) {

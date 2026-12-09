@@ -1,22 +1,22 @@
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
-use nomanga_dto::library::{EntryRef, LibraryUpdate, RefreshFailure, RefreshScope};
+use nomanga_dto::library::{
+    EntryRef, LibraryUpdate, RefreshFailure, RefreshScope, UpdateChapter,
+};
 use phosphor_leptos::{
-    ARROW_CLOCKWISE, ARROW_LEFT, CARET_RIGHT, CHECK_CIRCLE, Icon, IconWeight, SPARKLE, STOP_CIRCLE,
+    ARROW_CLOCKWISE, ARROW_LEFT, CHECK, CHECK_CIRCLE, Icon, IconWeight, SPARKLE, STOP_CIRCLE,
     WARNING_CIRCLE,
 };
 
 use crate::components::manga::CoverImage;
 use crate::components::nav::progress_parts::{DialogBody, EmptyState, HeadlineProgress};
-use crate::components::nc::badge::Badge;
 use crate::components::nc::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::nc::dialog::*;
 use crate::components::source_icon::SourceIcon;
-use crate::routes::paths::manga_path;
-use crate::services::dates;
+use crate::routes::paths::{manga_path, read_path};
 use crate::services::library::Library;
 use crate::services::sources::Sources;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// One line of "what the run is on now". Kept by the caller rather than derived
 /// from progress, because progress only ever reports the series in hand -- the
@@ -55,6 +55,14 @@ pub fn UpdatesDialog(
     Effect::new(move |_| {
         if !running.get() {
             stopping.set(false);
+        }
+    });
+
+    let expanded = RwSignal::new(HashSet::<GroupKey>::new());
+
+    Effect::new(move |_| {
+        if !open.get() {
+            expanded.update(|set| set.clear());
         }
     });
 
@@ -150,7 +158,7 @@ pub fn UpdatesDialog(
 
                         let updates = updates.get();
                         if !updates.is_empty() {
-                            return view! { <UpdateList updates=updates open=open /> }.into_any();
+                            return view! { <UpdateList updates=updates open=open expanded=expanded /> }.into_any();
                         }
 
                         view! {
@@ -321,101 +329,245 @@ fn RefreshLog(#[prop(into)] log: Signal<Vec<LogEntry>>) -> impl IntoView {
     }
 }
 
-#[component]
-fn UpdateList(updates: Vec<LibraryUpdate>, open: RwSignal<bool>) -> impl IntoView {
-    let navigate = StoredValue::new(use_navigate());
+const PREVIEW_CHAPTERS: usize = 3;
 
-    let mut order: Vec<String> = Vec::new();
-    let mut groups: std::collections::HashMap<String, (String, Vec<LibraryUpdate>)> =
-        std::collections::HashMap::new();
+type GroupKey = (String, String);
 
-    for update in updates {
-        let bucket = dates::bucket_at(update.found_at.timestamp_millis() as f64);
-
-        groups
-            .entry(bucket.key.clone())
-            .or_insert_with(|| {
-                order.push(bucket.key.clone());
-                (bucket.heading, Vec::new())
-            })
-            .1
-            .push(update);
+fn group_updates(mut updates: Vec<LibraryUpdate>) -> Vec<LibraryUpdate> {
+    for update in &mut updates {
+        update.chapters.sort_by(|a, b| {
+            b.number
+                .total_cmp(&a.number)
+                .then_with(|| b.found_at.cmp(&a.found_at))
+        });
     }
 
+    updates.sort_by(|a, b| {
+        b.found_at
+            .cmp(&a.found_at)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+
+    updates
+}
+
+fn chapter_label(chapter: &UpdateChapter) -> String {
+    if chapter.title.is_empty() {
+        format!("Chapter {}", chapter.number)
+    } else {
+        chapter.title.clone()
+    }
+}
+
+#[component]
+fn UpdateList(
+    updates: Vec<LibraryUpdate>,
+    open: RwSignal<bool>,
+    expanded: RwSignal<HashSet<GroupKey>>,
+) -> impl IntoView {
+    let navigate = StoredValue::new(use_navigate());
+    let sources = Sources::expect();
+    sources.ensure_loaded();
+
+    let go = Callback::new(move |path: String| {
+        open.set(false);
+        navigate.with_value(|navigate| navigate(&path, Default::default()));
+    });
+
     view! {
-        <div class="space-y-4">
-            {order
+        <ul class="min-w-0 space-y-4">
+            {group_updates(updates)
                 .into_iter()
-                .filter_map(|key| groups.remove(&key))
-                .map(|(heading, items)| {
+                .map(|update| {
                     view! {
-                        <section>
-                            <h3 class="mb-1 font-medium text-muted-foreground text-xs">{heading}</h3>
-                            <ul class="min-w-0 space-y-1">
-                                {items
-                                    .into_iter()
-                                    .map(|update| {
-                                        let path = manga_path(&update.source_id, &update.manga_id);
-                                        let subtitle = if update.latest_chapter_title.is_empty() {
-                                            format!("Chapter {}", update.latest_number)
-                                        } else {
-                                            update.latest_chapter_title.clone()
-                                        };
-
-                                        view! {
-                                            <li>
-                                                <a
-                                                    href=path.clone()
-                                                    class="group flex items-center gap-3 rounded-md p-1.5 transition-colors hover:bg-muted"
-                                                    on:click=move |ev: leptos::ev::MouseEvent| {
-                                                        if ev.ctrl_key() || ev.meta_key() {
-                                                            return;
-                                                        }
-                                                        ev.prevent_default();
-                                                        open.set(false);
-                                                        navigate
-                                                            .with_value(|navigate| {
-                                                                navigate(&path, Default::default())
-                                                            });
-                                                    }
-                                                >
-                                                    <CoverImage
-                                                        source_id=update.source_id.clone()
-                                                        url=update.cover_url.clone()
-                                                        class="h-14 w-10 shrink-0 rounded-sm object-cover"
-                                                        icon_size=14
-                                                    />
-
-                                                    <div class="min-w-0 flex-1">
-                                                        <p class="truncate font-medium text-sm">
-                                                            {update.title.clone()}
-                                                        </p>
-                                                        <p class="truncate text-muted-foreground text-xs">
-                                                            {subtitle}
-                                                        </p>
-                                                    </div>
-
-                                                    <Badge class="shrink-0">
-                                                        <span class="tabular-nums">
-                                                            {update.new_count}
-                                                        </span>
-                                                        "new"
-                                                    </Badge>
-
-                                                    <span class="shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                                                        <Icon icon=CARET_RIGHT size="14px" />
-                                                    </span>
-                                                </a>
-                                            </li>
-                                        }
-                                    })
-                                    .collect_view()}
-                            </ul>
-                        </section>
+                        <li>
+                            <UpdateGroup update=update go=go expanded=expanded sources=sources />
+                        </li>
                     }
                 })
                 .collect_view()}
-        </div>
+        </ul>
+    }
+}
+
+#[component]
+fn UpdateGroup(
+    update: LibraryUpdate,
+    go: Callback<String>,
+    expanded: RwSignal<HashSet<GroupKey>>,
+    sources: Sources,
+) -> impl IntoView {
+    let library = Library::expect();
+
+    let key: GroupKey = (update.source_id.clone(), update.manga_id.clone());
+    let manga_path = manga_path(&update.source_id, &update.manga_id);
+
+    let source_name = {
+        let source_id = update.source_id.clone();
+        Signal::derive(move || {
+            sources
+                .rows
+                .get()
+                .and_then(|rows| {
+                    rows.into_iter()
+                        .find(|row| row.info.id == source_id)
+                        .map(|row| row.info.name)
+                })
+                .unwrap_or_else(|| source_id.clone())
+        })
+    };
+
+    let total = update.chapters.len();
+    let collapsible = total > PREVIEW_CHAPTERS + 1;
+    let hidden = total.saturating_sub(PREVIEW_CHAPTERS);
+
+    let is_expanded = {
+        let key = key.clone();
+        Signal::derive(move || expanded.with(|set| set.contains(&key)))
+    };
+
+    let toggle = {
+        let key = key.clone();
+        move |_| {
+            expanded.update(|set| {
+                if !set.remove(&key) {
+                    set.insert(key.clone());
+                }
+            })
+        }
+    };
+
+    let source_id = StoredValue::new(update.source_id.clone());
+    let manga_id = StoredValue::new(update.manga_id.clone());
+    let chapters = StoredValue::new(update.chapters.clone());
+
+    let mark_read = Callback::new(move |chapter_ids: Vec<String>| {
+        library.mark_chapters_read(source_id.get_value(), manga_id.get_value(), chapter_ids);
+    });
+
+    let count_label = {
+        let plural = if update.new_count == 1 { "" } else { "s" };
+        format!("{} new chapter{plural}", update.new_count)
+    };
+
+    view! {
+        <section class="min-w-0">
+            <div class="flex items-center gap-3 rounded-md p-1.5">
+                <a
+                    href=manga_path.clone()
+                    class="group flex min-w-0 flex-1 items-center gap-3 rounded-md transition-colors hover:bg-muted"
+                    on:click=move |ev: leptos::ev::MouseEvent| {
+                        if ev.ctrl_key() || ev.meta_key() {
+                            return;
+                        }
+                        ev.prevent_default();
+                        go.run(manga_path.clone());
+                    }
+                >
+                    <CoverImage
+                        source_id=update.source_id.clone()
+                        url=update.cover_url.clone()
+                        class="h-14 w-10 shrink-0 rounded-sm object-cover"
+                        icon_size=14
+                    />
+
+                    <div class="min-w-0 flex-1">
+                        <p class="truncate font-medium text-sm">{update.title.clone()}</p>
+                        <p class="truncate text-muted-foreground text-xs">
+                            {move || source_name.get()} " \u{b7} " {count_label.clone()}
+                        </p>
+                    </div>
+                </a>
+
+                <Button
+                    class="shrink-0"
+                    size=ButtonSize::Icon
+                    variant=ButtonVariant::Ghost
+                    attr:aria-label="Mark all chapters read"
+                    attr:title="Mark all read"
+                    on_click=Callback::new(move |_| {
+                        mark_read
+                            .run(
+                                chapters
+                                    .with_value(|chapters| {
+                                        chapters.iter().map(|c| c.chapter_id.clone()).collect()
+                                    }),
+                            )
+                    })
+                >
+                    <Icon icon=CHECK />
+                </Button>
+            </div>
+
+            <ul class="mt-1 min-w-0 space-y-0.5 pl-[3.25rem]">
+                {move || {
+                    let limit = if collapsible && !is_expanded.get() { PREVIEW_CHAPTERS } else { total };
+
+                    chapters
+                        .get_value()
+                        .into_iter()
+                        .take(limit)
+                        .map(|chapter| {
+                            let path = read_path(
+                                &source_id.get_value(),
+                                &manga_id.get_value(),
+                                &chapter.chapter_id,
+                            );
+                            let label = chapter_label(&chapter);
+                            let chapter_id = chapter.chapter_id.clone();
+
+                            view! {
+                                <li class="flex min-w-0 items-center gap-1">
+                                    <a
+                                        href=path.clone()
+                                        class="min-w-0 flex-1 truncate rounded-md px-1.5 py-1 text-sm transition-colors hover:bg-muted"
+                                        on:click=move |ev: leptos::ev::MouseEvent| {
+                                            if ev.ctrl_key() || ev.meta_key() {
+                                                return;
+                                            }
+                                            ev.prevent_default();
+                                            go.run(path.clone());
+                                        }
+                                    >
+                                        {label}
+                                    </a>
+
+                                    <Button
+                                        class="size-6 shrink-0 text-muted-foreground"
+                                        size=ButtonSize::Icon
+                                        variant=ButtonVariant::Ghost
+                                        attr:aria-label="Mark read"
+                                        attr:title="Mark read"
+                                        on_click=Callback::new(move |_| {
+                                            mark_read.run(vec![chapter_id.clone()])
+                                        })
+                                    >
+                                        <Icon icon=CHECK size="14px" />
+                                    </Button>
+                                </li>
+                            }
+                        })
+                        .collect_view()
+                }}
+            </ul>
+
+            <Show when=move || collapsible>
+                <Button
+                    class="mt-0.5 ml-[3.25rem] text-muted-foreground"
+                    size=ButtonSize::Sm
+                    variant=ButtonVariant::Ghost
+                    on_click=Callback::new(toggle.clone())
+                >
+                    {move || {
+                        if is_expanded.get() {
+                            "Show less".to_owned()
+                        } else {
+                            format!("Show {hidden} more")
+                        }
+                    }}
+                </Button>
+            </Show>
+        </section>
     }
 }
 

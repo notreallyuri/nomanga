@@ -2,7 +2,7 @@ use crate::error::ServiceResult;
 use crate::now;
 use chrono::{DateTime, Duration, Utc};
 use nomanga_core::data::chapter::Chapter;
-pub use nomanga_dto::library::{LibraryUpdate, RefreshScope};
+pub use nomanga_dto::library::{LibraryUpdate, RefreshScope, UpdateChapter};
 use sqlx::{Row, SqlitePool};
 use std::collections::HashSet;
 
@@ -307,11 +307,19 @@ pub async fn library_updates(pool: &SqlitePool, limit: i64) -> ServiceResult<Vec
     let mut updates: Vec<LibraryUpdate> = Vec::new();
 
     for row in rows {
+        let chapter = UpdateChapter {
+            chapter_id: row.chapter_id.clone(),
+            title: row.chapter_title.clone(),
+            number: row.number,
+            found_at: row.first_seen_at,
+        };
+
         if let Some(existing) = updates
             .iter_mut()
             .find(|u| u.source_id == row.source_id && u.manga_id == row.manga_id)
         {
             existing.new_count += 1;
+            existing.chapters.push(chapter);
             continue;
         }
 
@@ -329,6 +337,7 @@ pub async fn library_updates(pool: &SqlitePool, limit: i64) -> ServiceResult<Vec
             latest_chapter_title: row.chapter_title,
             latest_number: row.number,
             found_at: row.first_seen_at,
+            chapters: vec![chapter],
         });
     }
 
