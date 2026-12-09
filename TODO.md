@@ -20,13 +20,16 @@ credential only the owner can make or a pipeline that has never run.
 - [ ] Find why the first macOS run died inside trunk with no error. trunk
   truncates cargo's stderr; the wasm UI is now built in its own step so a
   repeat shows the real error. It did not repeat on the second run.
-- [ ] Manual pass of the app on Windows and macOS. The self-update path now
-  compiles on its real targets (CI, 2026-12-09) but has never run. Installers
-  from the manual run are build artifacts, not a release.
-- [ ] Run the Arch package on a real Arch install. It builds, installs and
-  resolves every library in an `archlinux:base-devel` container (2026-12-09,
-  after the `pkgver()` fallback and `!lto` fixes), but a container has no
-  display, so nothing has launched it.
+- [ ] Run the Leptos client on macOS — the one platform it has never run on.
+  Linux (Arch) and Windows ran local Leptos builds before the 2026-12-09
+  changes; those changes are not OS-specific apart from self-update. The
+  universal `.dmg` from run 48356597916 is the build to try.
+- [ ] Self-update has never run anywhere. It compiles on its real targets (CI,
+  2026-12-09), but the first real test is installing one release and updating
+  to the next, so it needs two published releases.
+- [x] Arch package builds, installs and resolves every library in an
+  `archlinux:base-devel` container (2026-12-09, after the `pkgver()` fallback
+  and `!lto` fixes).
 - [ ] Guard in `build.yml` that the `v*` tag matches `tauri.conf.json`'s
   `version`. `check()` compares against that field, so tagging `v0.2.0` with the
   config left at `0.1.0` publishes a manifest nobody upgrades to.
