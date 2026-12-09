@@ -15,7 +15,32 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - run: gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes
+
+      # The updater compares against tauri.conf.json's version, so a tag that
+      # disagrees with it publishes a manifest nobody upgrades to. A pre-release
+      # tag (v0.1.0-rc.1) only rehearses the pipeline and is checked on its base.
+      - name: Check the tag matches the app version
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          base="${tag%%-*}"
+          app="$(jq -r .version client/src-tauri/tauri.conf.json)"
+          workspace="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          echo "tag=$tag tauri.conf.json=$app workspace=$workspace"
+          [[ "$app" == "$workspace" ]] || { echo "::error::tauri.conf.json ($app) and the workspace ($workspace) disagree"; exit 1; }
+          if [[ "$tag" == *-* ]]; then
+            [[ "$base" == "$app" ]] || { echo "::error::pre-release tag $GITHUB_REF_NAME is not based on app version $app"; exit 1; }
+          else
+            [[ "$tag" == "$app" ]] || { echo "::error::tag $GITHUB_REF_NAME does not match app version $app"; exit 1; }
+          fi
+
+      - name: Create the draft release
+        shell: bash
+        run: |
+          flags=(--draft --title "$GITHUB_REF_NAME" --generate-notes)
+          [[ "$GITHUB_REF_NAME" == *-* ]] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}"
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -81,10 +106,12 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: trunk
+          tool: trunk,cargo-binstall
 
+      # Prebuilt from the Tauri release instead of a ~9-minute source build;
+      # binstall still falls back to compiling if no binary matches.
       - name: Install the Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo binstall tauri-cli --version "^2" --no-confirm --locked
 
       # Built on its own first because trunk truncates cargo's stderr: when the
       # wasm build fails inside beforeBuildCommand the actual error is lost.

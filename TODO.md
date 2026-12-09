@@ -15,8 +15,8 @@ credential only the owner can make or a pipeline that has never run.
   only run on a `v*` tag, so `latest.json` has never been generated. It expects
   exactly one `*-setup.exe.sig` and one `*.app.tar.gz.sig`, which matches what
   the run produced.
-- [ ] Speed up `build.yml`: `cargo install tauri-cli` compiles from source on
-  every run (~9 min of the 44-min macOS leg). Use a prebuilt binary.
+- [x] The Tauri CLI comes from `cargo binstall` (prebuilt) instead of a
+  ~9-minute source build on every leg.
 - [ ] Find why the first macOS run died inside trunk with no error. trunk
   truncates cargo's stderr; the wasm UI is now built in its own step so a
   repeat shows the real error. It did not repeat on the second run.
@@ -30,9 +30,9 @@ credential only the owner can make or a pipeline that has never run.
 - [x] Arch package builds, installs and resolves every library in an
   `archlinux:base-devel` container (2026-12-09, after the `pkgver()` fallback
   and `!lto` fixes).
-- [ ] Guard in `build.yml` that the `v*` tag matches `tauri.conf.json`'s
-  `version`. `check()` compares against that field, so tagging `v0.2.0` with the
-  config left at `0.1.0` publishes a manifest nobody upgrades to.
+- [x] `create-release` fails a tag that disagrees with `tauri.conf.json`'s
+  `version` (or a workspace version that disagrees with it); a pre-release tag
+  is checked on its base and marks the draft as a pre-release.
 
 ### App self-update
 
