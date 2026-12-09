@@ -114,6 +114,17 @@ pub struct LibraryUpdate {
     pub latest_chapter_title: String,
     pub latest_number: f64,
     pub found_at: DateTime<Utc>,
+    #[serde(default)]
+    pub chapters: Vec<UpdateChapter>,
+}
+
+#[cfg_attr(feature = "typescript", derive(specta::Type))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateChapter {
+    pub chapter_id: String,
+    pub title: String,
+    pub number: f64,
+    pub found_at: DateTime<Utc>,
 }
 
 #[cfg_attr(feature = "typescript", derive(specta::Type))]
