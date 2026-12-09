@@ -1,0 +1,31 @@
+[package]
+name = "client-leptos-ui"
+version.workspace = true
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+[dependencies]
+leptos = { version = "0.8", features = ["csr"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+console_error_panic_hook = "0.1.7"
+leptos_router = "0.8"
+phosphor-leptos = "0.8.0"
+nomanga-dto = { version = "0.1.0", path = "../packages/dto" }
+serde_json.workspace = true
+nomanga-core = { version = "0.1.0", path = "../packages/core" }
+
+
+[dependencies.nocomponents]
+version = "0.6.9"
+features = [
+  "alert", "alert_dialog", "avatar", "badge", "button", "card", 
+  "carousel", "checkbox", "collapsible", "command", "context_menu", 
+  "dialog", "dropdown_menu", "icons", "input", "input_group", "label", 
+  "popover", "primitives", "progress", "scroll_area", "select", "separator", 
+  "sheet", "sidebar", "skeleton", "slider", "switch", "table", "tabs", "textarea", 
+  "theme", "toast", "tooltip"
+]
+

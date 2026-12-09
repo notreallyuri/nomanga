@@ -1,11 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["client/src-tauri", "packages/*", "cli"]
-default-members = ["client/src-tauri", "packages/*", "cli"]
+members = ["client/src-tauri", "client-leptos", "client-leptos/src-tauri", "packages/*", "cli"]
+default-members = ["client/src-tauri", "client-leptos", "client-leptos/src-tauri", "packages/*", "cli"]
 
-# The shipped app is one binary, so the crates inside it carry one version: the
-# release. `core` and `sdk` opt out — they are the pair extension authors would
-# pin from crates.io, so they need to move on their own.
 [workspace.package]
 version = "0.1.0"
 license = "Apache-2.0"
@@ -16,8 +13,27 @@ lto = true
 opt-level = "z"
 strip = true
 
+[profile.release.package.client-leptos-ui]
+opt-level = 3
+
+[profile.release.package.leptos]
+opt-level = 3
+
+[profile.release.package.leptos_router]
+opt-level = 3
+
+[profile.release.package.reactive_graph]
+opt-level = 3
+
+[profile.release.package.reactive_stores]
+opt-level = 3
+
+[profile.release.package.tachys]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-derive_more = { version = "2.1.1", features = ["display", "from_str", "into"] }
-validator = { version = "0.20.0", features = ["derive"] }

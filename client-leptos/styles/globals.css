@@ -1,0 +1,648 @@
+@import url("https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,400..800;1,400..800&family=Shantell+Sans:ital,wght@0,400..700;1,400..700&display=swap");
+@import "tailwindcss";
+@import "./animate.css";
+
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/public/fonts/maple-mono-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/public/fonts/maple-mono-latin-400-italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/public/fonts/maple-mono-latin-500-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/public/fonts/maple-mono-latin-500-italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/public/fonts/maple-mono-latin-600-normal.woff2") format("woff2");
+}
+
+@custom-variant dark (&:is(.dark *));
+@custom-variant havoc (&:is([data-theme="havoc"] *));
+@custom-variant void (&:is([data-theme="void"] *));
+@custom-variant amber (&:is([data-theme="amber"] *));
+@custom-variant rose (&:is([data-theme="rose"] *));
+@custom-variant cyberpunk (&:is([data-theme="cyberpunk"] *));
+
+@theme inline {
+  @keyframes accordion-down {
+    from {
+      height: 0;
+    }
+    to {
+      height: var(--nc-content-height, auto);
+    }
+  }
+
+  @keyframes accordion-up {
+    from {
+      height: var(--nc-content-height, auto);
+    }
+    to {
+      height: 0;
+    }
+  }
+}
+
+/* Binary-friendly Custom Variants.
+  These automatically generate group-* and peer-* equivalents in v4!
+*/
+@custom-variant data-active (&[data-state="active"]);
+@custom-variant data-disabled (&[disabled], &[data-disabled]);
+@custom-variant data-horizontal (&[data-orientation="horizontal"]);
+@custom-variant data-vertical (&[data-orientation="vertical"]);
+
+/* Standard v4 utility block */
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@theme inline {
+  --font-sans: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Shantell Sans", "Figtree", ui-sans-serif, sans-serif;
+  --font-mono: "Maple Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-ink: var(--ink);
+  --color-panel-shadow: var(--panel-shadow);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+
+/* nomanga's palettes, as `data-theme` on `<html>` rather than the class the React
+  client used. The paired `.dark X` selector is what lets a swatch preview a palette
+  from inside a page that is already in another one. */
+
+:root,
+[data-theme="default"]:not(.dark),
+:root:not(.dark) [data-theme="default"] {
+  --background: #faf8f3;
+  --foreground: #151417;
+  --card: #f5f1e7;
+  --card-foreground: #151417;
+  --popover: #faf8f3;
+  --popover-foreground: #151417;
+  --primary: #c73e2c;
+  --primary-foreground: #faf8f3;
+  --secondary: #ebe4d7;
+  --secondary-foreground: #1e1c21;
+  --muted: #ede7da;
+  --muted-foreground: #625f5a;
+  --accent: #f3e3dd;
+  --accent-foreground: #8f2a1d;
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: #dcd4c6;
+  --input: #d5cbb9;
+  --ring: #c73e2c;
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --radius: 0.625rem;
+  --sidebar: #eee8dc;
+  --sidebar-foreground: #1e1c21;
+  --sidebar-primary: #c73e2c;
+  --sidebar-primary-foreground: #faf8f3;
+  --sidebar-accent: #e3dbcd;
+  --sidebar-accent-foreground: #151417;
+  --sidebar-border: #d7cebe;
+  --sidebar-ring: #c73e2c;
+  --ink: #1e1c21;
+  --panel-shadow: rgba(21, 20, 23, 0.14);
+}
+
+.dark,
+[data-theme="default"].dark,
+.dark [data-theme="default"] {
+  --background: #121216;
+  --foreground: #ede9e0;
+  --card: #19191f;
+  --card-foreground: #ede9e0;
+  --popover: #19191f;
+  --popover-foreground: #ede9e0;
+  --primary: #eb6652;
+  --primary-foreground: #140b0a;
+  --secondary: #202028;
+  --secondary-foreground: #ede9e0;
+  --muted: #1c1c23;
+  --muted-foreground: #938e86;
+  --accent: #2b1d1b;
+  --accent-foreground: #f4b3a8;
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: #2a2832;
+  --input: #312f3b;
+  --ring: #eb6652;
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: #09090c;
+  --sidebar-foreground: #dfd9ce;
+  --sidebar-primary: #eb6652;
+  --sidebar-primary-foreground: #140b0a;
+  --sidebar-accent: #17171d;
+  --sidebar-accent-foreground: #ede9e0;
+  --sidebar-border: #23212a;
+  --sidebar-ring: #eb6652;
+  --ink: #474454;
+  --panel-shadow: rgba(0, 0, 0, 0.52);
+}
+
+[data-theme="havoc"] {
+  --primary: oklch(0.45 0.19 21.6);
+  --primary-foreground: oklch(0.985 0.01 21.6);
+  --ring: oklch(0.45 0.19 21.6);
+  --sidebar-primary: oklch(0.45 0.19 21.6);
+  --sidebar-primary-foreground: oklch(0.985 0.01 21.6);
+}
+
+[data-theme="havoc"]:not(.dark),
+:root:not(.dark) [data-theme="havoc"] {
+  --background: oklch(0.99 0.01 21.6);
+  --card: oklch(1 0.006 21.6);
+  --popover: oklch(1 0.006 21.6);
+  --secondary: oklch(0.955 0.022 21.6);
+  --secondary-foreground: oklch(0.4 0.12 21.6);
+  --muted: oklch(0.955 0.02 21.6);
+  --muted-foreground: oklch(0.52 0.05 21.6);
+  --accent: oklch(0.93 0.038 21.6);
+  --accent-foreground: oklch(0.4 0.15 21.6);
+  --border: oklch(0.9 0.028 21.6);
+  --input: oklch(0.9 0.028 21.6);
+  --sidebar: oklch(0.965 0.022 21.6);
+  --sidebar-accent: oklch(0.93 0.038 21.6);
+  --sidebar-accent-foreground: oklch(0.4 0.15 21.6);
+  --sidebar-border: oklch(0.9 0.028 21.6);
+}
+
+[data-theme="havoc"].dark,
+.dark [data-theme="havoc"] {
+  --background: oklch(0.17 0.028 21.6);
+  --card: oklch(0.215 0.036 21.6);
+  --popover: oklch(0.215 0.036 21.6);
+  --secondary: oklch(0.28 0.05 21.6);
+  --secondary-foreground: oklch(0.97 0.01 21.6);
+  --muted: oklch(0.27 0.042 21.6);
+  --muted-foreground: oklch(0.75 0.05 21.6);
+  --accent: oklch(0.32 0.075 21.6);
+  --accent-foreground: oklch(0.98 0.01 21.6);
+  --border: oklch(0.72 0.11 21.6 / 18%);
+  --input: oklch(0.72 0.11 21.6 / 24%);
+  --sidebar: oklch(0.13 0.022 21.6);
+  --sidebar-accent: oklch(0.32 0.065 21.6);
+  --sidebar-accent-foreground: oklch(0.98 0.01 21.6);
+  --sidebar-border: oklch(0.72 0.11 21.6 / 15%);
+  --primary: oklch(0.58 0.2 21.6);
+  --ring: oklch(0.58 0.2 21.6);
+  --sidebar-primary: oklch(0.58 0.2 21.6);
+}
+
+[data-theme="void"] {
+  --primary: oklch(0.42 0.13 264);
+  --primary-foreground: oklch(0.985 0.005 264);
+  --ring: oklch(0.42 0.13 264);
+  --sidebar-primary: oklch(0.42 0.13 264);
+  --sidebar-primary-foreground: oklch(0.985 0.005 264);
+}
+
+[data-theme="void"]:not(.dark),
+:root:not(.dark) [data-theme="void"] {
+  --background: oklch(0.99 0.007 264);
+  --card: oklch(1 0.004 264);
+  --popover: oklch(1 0.004 264);
+  --secondary: oklch(0.955 0.02 264);
+  --secondary-foreground: oklch(0.35 0.09 264);
+  --muted: oklch(0.955 0.018 264);
+  --muted-foreground: oklch(0.52 0.05 264);
+  --accent: oklch(0.93 0.034 264);
+  --accent-foreground: oklch(0.35 0.11 264);
+  --border: oklch(0.9 0.025 264);
+  --input: oklch(0.9 0.025 264);
+  --sidebar: oklch(0.965 0.022 264);
+  --sidebar-accent: oklch(0.93 0.034 264);
+  --sidebar-accent-foreground: oklch(0.35 0.11 264);
+  --sidebar-border: oklch(0.9 0.025 264);
+}
+
+[data-theme="void"].dark,
+.dark [data-theme="void"] {
+  --background: oklch(0.17 0.032 264);
+  --card: oklch(0.215 0.04 264);
+  --popover: oklch(0.215 0.04 264);
+  --secondary: oklch(0.28 0.052 264);
+  --secondary-foreground: oklch(0.97 0.005 264);
+  --muted: oklch(0.27 0.046 264);
+  --muted-foreground: oklch(0.75 0.05 264);
+  --accent: oklch(0.33 0.08 264);
+  --accent-foreground: oklch(0.98 0.005 264);
+  --border: oklch(0.72 0.1 264 / 18%);
+  --input: oklch(0.72 0.1 264 / 24%);
+  --sidebar: oklch(0.13 0.025 264);
+  --sidebar-accent: oklch(0.33 0.07 264);
+  --sidebar-accent-foreground: oklch(0.98 0.005 264);
+  --sidebar-border: oklch(0.72 0.1 264 / 15%);
+  --primary: oklch(0.62 0.16 264);
+  --ring: oklch(0.62 0.16 264);
+  --sidebar-primary: oklch(0.62 0.16 264);
+}
+
+[data-theme="amber"] {
+  --primary: oklch(0.82 0.16 85);
+  --primary-foreground: oklch(0.28 0.05 85);
+  --ring: oklch(0.82 0.16 85);
+  --sidebar-primary: oklch(0.82 0.16 85);
+  --sidebar-primary-foreground: oklch(0.28 0.05 85);
+}
+
+[data-theme="amber"]:not(.dark),
+:root:not(.dark) [data-theme="amber"] {
+  --background: oklch(0.99 0.012 85);
+  --card: oklch(1 0.008 85);
+  --popover: oklch(1 0.008 85);
+  --secondary: oklch(0.955 0.03 85);
+  --secondary-foreground: oklch(0.4 0.08 85);
+  --muted: oklch(0.955 0.028 85);
+  --muted-foreground: oklch(0.52 0.05 85);
+  --accent: oklch(0.93 0.05 85);
+  --accent-foreground: oklch(0.4 0.1 85);
+  --border: oklch(0.9 0.035 85);
+  --input: oklch(0.9 0.035 85);
+  --sidebar: oklch(0.965 0.03 85);
+  --sidebar-accent: oklch(0.93 0.05 85);
+  --sidebar-accent-foreground: oklch(0.4 0.1 85);
+  --sidebar-border: oklch(0.9 0.035 85);
+}
+
+[data-theme="amber"].dark,
+.dark [data-theme="amber"] {
+  --background: oklch(0.18 0.02 85);
+  --card: oklch(0.22 0.028 85);
+  --popover: oklch(0.22 0.028 85);
+  --secondary: oklch(0.28 0.04 85);
+  --secondary-foreground: oklch(0.95 0.03 85);
+  --muted: oklch(0.27 0.035 85);
+  --muted-foreground: oklch(0.76 0.06 85);
+  --accent: oklch(0.33 0.06 85);
+  --accent-foreground: oklch(0.96 0.05 85);
+  --border: oklch(0.8 0.1 85 / 18%);
+  --input: oklch(0.8 0.1 85 / 24%);
+  --sidebar: oklch(0.135 0.016 85);
+  --sidebar-accent: oklch(0.33 0.055 85);
+  --sidebar-accent-foreground: oklch(0.96 0.05 85);
+  --sidebar-border: oklch(0.8 0.1 85 / 15%);
+  --primary: oklch(0.85 0.17 85);
+  --ring: oklch(0.85 0.17 85);
+  --sidebar-primary: oklch(0.85 0.17 85);
+}
+
+[data-theme="rose"] {
+  --primary: oklch(0.6 0.2 350);
+  --primary-foreground: oklch(0.985 0.01 350);
+  --ring: oklch(0.6 0.2 350);
+  --sidebar-primary: oklch(0.6 0.2 350);
+  --sidebar-primary-foreground: oklch(0.985 0.01 350);
+}
+
+[data-theme="rose"]:not(.dark),
+:root:not(.dark) [data-theme="rose"] {
+  --background: oklch(0.99 0.01 350);
+  --card: oklch(1 0.006 350);
+  --popover: oklch(1 0.006 350);
+  --secondary: oklch(0.955 0.025 350);
+  --secondary-foreground: oklch(0.45 0.15 350);
+  --muted: oklch(0.955 0.022 350);
+  --muted-foreground: oklch(0.53 0.06 350);
+  --accent: oklch(0.94 0.04 350);
+  --accent-foreground: oklch(0.45 0.17 350);
+  --border: oklch(0.9 0.03 350);
+  --input: oklch(0.9 0.03 350);
+  --sidebar: oklch(0.965 0.025 350);
+  --sidebar-accent: oklch(0.94 0.04 350);
+  --sidebar-accent-foreground: oklch(0.45 0.17 350);
+  --sidebar-border: oklch(0.9 0.03 350);
+}
+
+[data-theme="rose"].dark,
+.dark [data-theme="rose"] {
+  --background: oklch(0.17 0.03 350);
+  --card: oklch(0.215 0.038 350);
+  --popover: oklch(0.215 0.038 350);
+  --secondary: oklch(0.28 0.05 350);
+  --secondary-foreground: oklch(0.97 0.01 350);
+  --muted: oklch(0.27 0.045 350);
+  --muted-foreground: oklch(0.76 0.06 350);
+  --accent: oklch(0.33 0.08 350);
+  --accent-foreground: oklch(0.98 0.01 350);
+  --border: oklch(0.75 0.12 350 / 18%);
+  --input: oklch(0.75 0.12 350 / 24%);
+  --sidebar: oklch(0.13 0.024 350);
+  --sidebar-accent: oklch(0.33 0.07 350);
+  --sidebar-accent-foreground: oklch(0.98 0.01 350);
+  --sidebar-border: oklch(0.75 0.12 350 / 15%);
+  --primary: oklch(0.68 0.21 350);
+  --ring: oklch(0.68 0.21 350);
+  --sidebar-primary: oklch(0.68 0.21 350);
+}
+
+[data-theme="cyberpunk"] {
+  --primary: oklch(0.9 0.19 105);
+  --primary-foreground: oklch(0.15 0.02 105);
+  --ring: oklch(0.85 0.16 195);
+  --sidebar-primary: oklch(0.9 0.19 105);
+  --sidebar-primary-foreground: oklch(0.15 0.02 105);
+}
+
+[data-theme="cyberpunk"]:not(.dark),
+:root:not(.dark) [data-theme="cyberpunk"] {
+  --background: oklch(0.98 0.015 105);
+  --card: oklch(1 0.008 105);
+  --popover: oklch(1 0.008 105);
+  --secondary: oklch(0.95 0.03 195);
+  --secondary-foreground: oklch(0.3 0.1 230);
+  --muted: oklch(0.95 0.025 195);
+  --muted-foreground: oklch(0.5 0.06 210);
+  --accent: oklch(0.9 0.06 195);
+  --accent-foreground: oklch(0.3 0.1 230);
+  --border: oklch(0.82 0.06 195);
+  --input: oklch(0.82 0.06 195);
+  --sidebar: oklch(0.96 0.035 195);
+  --sidebar-accent: oklch(0.9 0.06 195);
+  --sidebar-accent-foreground: oklch(0.3 0.1 230);
+  --sidebar-border: oklch(0.82 0.06 195);
+}
+
+[data-theme="cyberpunk"].dark,
+.dark [data-theme="cyberpunk"] {
+  --background: oklch(0.16 0.025 230);
+  --foreground: oklch(0.96 0.02 105);
+  --card: oklch(0.2 0.03 230);
+  --card-foreground: oklch(0.96 0.02 105);
+  --popover: oklch(0.2 0.03 230);
+  --popover-foreground: oklch(0.96 0.02 105);
+  --secondary: oklch(0.27 0.05 230);
+  --secondary-foreground: oklch(0.92 0.08 195);
+  --muted: oklch(0.25 0.04 230);
+  --muted-foreground: oklch(0.74 0.08 195);
+  --accent: oklch(0.34 0.1 195);
+  --accent-foreground: oklch(0.95 0.16 105);
+  --border: oklch(0.85 0.16 195 / 22%);
+  --input: oklch(0.85 0.16 195 / 28%);
+  --sidebar: oklch(0.12 0.02 230);
+  --sidebar-foreground: oklch(0.96 0.02 105);
+  --sidebar-accent: oklch(0.34 0.1 195);
+  --sidebar-accent-foreground: oklch(0.95 0.16 105);
+  --sidebar-border: oklch(0.85 0.16 195 / 20%);
+}
+
+/* The accent ramp: the third axis, `data-accent` on `<html>`.
+
+  An accent is a hue picked *inside* whatever palette is in force, so the fourteen names have to
+  mean the same colour everywhere or `data-accent="mauve"` says something different on every
+  theme. The reference values are Catppuccin's — Latte's read light-side-up, Mocha's dark — and a
+  palette with its own opinion about them redefines the ramp rather than the tokens downstream
+  of it. */
+
+:root {
+  --ac-rosewater: oklch(0.714 0.105 33.1);
+  --ac-flamingo: oklch(0.686 0.126 20.9);
+  --ac-pink: oklch(0.726 0.174 338.4);
+  --ac-mauve: oklch(0.555 0.25 297);
+  --ac-red: oklch(0.55 0.216 19.8);
+  --ac-maroon: oklch(0.625 0.197 20.3);
+  --ac-peach: oklch(0.692 0.204 42.4);
+  --ac-yellow: oklch(0.714 0.149 67.8);
+  --ac-green: oklch(0.625 0.177 140.4);
+  --ac-teal: oklch(0.602 0.098 201.1);
+  --ac-sky: oklch(0.682 0.145 235.4);
+  --ac-sapphire: oklch(0.648 0.107 212.9);
+  --ac-blue: oklch(0.559 0.226 262.1);
+  --ac-lavender: oklch(0.664 0.175 273.1);
+}
+
+.dark {
+  --ac-rosewater: oklch(0.923 0.024 30.5);
+  --ac-flamingo: oklch(0.88 0.042 18);
+  --ac-pink: oklch(0.87 0.075 336.3);
+  --ac-mauve: oklch(0.787 0.119 304.8);
+  --ac-red: oklch(0.756 0.13 2.8);
+  --ac-maroon: oklch(0.782 0.09 8.8);
+  --ac-peach: oklch(0.824 0.101 52.6);
+  --ac-yellow: oklch(0.919 0.07 86.5);
+  --ac-green: oklch(0.858 0.109 142.7);
+  --ac-teal: oklch(0.858 0.079 182.7);
+  --ac-sky: oklch(0.847 0.083 210.3);
+  --ac-sapphire: oklch(0.791 0.096 228.7);
+  --ac-blue: oklch(0.766 0.111 259.9);
+  --ac-lavender: oklch(0.817 0.091 277.3);
+}
+
+
+/* Applying the accent. Last, because it overrides whatever palette set `--primary`, and at
+  `:root[data-accent]` so it outweighs the `[data-theme].dark` pairs above. An unrecognised name
+  still lands on a colour rather than on the guaranteed-invalid value, which would take
+  `bg-primary` down with it. */
+
+:root[data-accent] {
+  --nc-accent: var(--ac-lavender);
+  --primary: var(--nc-accent);
+  --ring: var(--nc-accent);
+  --sidebar-primary: var(--nc-accent);
+  --sidebar-ring: var(--nc-accent);
+  /* Which way the text on an accent goes is the accent's own lightness, not the mode's: Latte's
+    yellow is lighter than Mocha's blue. Relative colour syntax reads the L back out and the
+    clamp turns it into a black or a white — one line instead of fourteen judgements per
+    flavour. */
+  --primary-foreground: oklch(from var(--nc-accent) clamp(0, (0.62 - l) * 1000, 1) 0 0);
+  --sidebar-primary-foreground: var(--primary-foreground);
+
+  /* `--accent` is the *tinted surface* — hover, a focused menu item, the active sidebar row —
+    and not the accent hue, which is an unfortunate collision of names inherited from shadcn.
+    It has to move too: a palette that hand-writes a green one keeps every hover green while the
+    brand goes orange, which is the half-changed look this axis exists to avoid. Same hue, held
+    at a fixed lightness and a chroma low enough to sit under text — which is exactly what
+    Grove and Ember were writing out by hand. */
+  --accent: oklch(from var(--nc-accent) 0.95 0.03 h);
+  --accent-foreground: oklch(from var(--nc-accent) 0.35 0.09 h);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+}
+
+:root[data-accent].dark {
+  /* The tint the other way up. The hue is the same one; only how much room it has changes. */
+  --accent: oklch(from var(--nc-accent) 0.32 0.05 h);
+  --accent-foreground: oklch(from var(--nc-accent) 0.95 0.02 h);
+}
+
+:root[data-accent="rosewater"] { --nc-accent: var(--ac-rosewater); }
+:root[data-accent="flamingo"] { --nc-accent: var(--ac-flamingo); }
+:root[data-accent="pink"] { --nc-accent: var(--ac-pink); }
+:root[data-accent="mauve"] { --nc-accent: var(--ac-mauve); }
+:root[data-accent="red"] { --nc-accent: var(--ac-red); }
+:root[data-accent="maroon"] { --nc-accent: var(--ac-maroon); }
+:root[data-accent="peach"] { --nc-accent: var(--ac-peach); }
+:root[data-accent="yellow"] { --nc-accent: var(--ac-yellow); }
+:root[data-accent="green"] { --nc-accent: var(--ac-green); }
+:root[data-accent="teal"] { --nc-accent: var(--ac-teal); }
+:root[data-accent="sky"] { --nc-accent: var(--ac-sky); }
+:root[data-accent="sapphire"] { --nc-accent: var(--ac-sapphire); }
+:root[data-accent="blue"] { --nc-accent: var(--ac-blue); }
+:root[data-accent="lavender"] { --nc-accent: var(--ac-lavender); }
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply font-sans bg-background text-foreground;
+  }
+
+  :root {
+    --titlebar-h: 2.5rem;
+  }
+
+  :root[data-titlebar-hidden] {
+    --titlebar-h: 0px;
+  }
+
+  /* Containers size their icons through `--icon-size`, which only nocomponents'
+     own glyphs read. Phosphor draws at `1em` unless a call site names a size, so
+     this is what makes the two agree. */
+  svg[width="1em"][height="1em"] {
+    width: var(--icon-size, 1em);
+    height: var(--icon-size, 1em);
+  }
+
+  button,
+  input:where([type="button"], [type="reset"], [type="submit"]) {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: color-mix(in oklch, var(--foreground) 20%, transparent);
+    background-clip: padding-box;
+    border: 3px solid transparent;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklch, var(--foreground) 32%, transparent);
+  }
+
+  ::-webkit-scrollbar-thumb:active {
+    background-color: color-mix(in oklch, var(--foreground) 45%, transparent);
+  }
+
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+}
+
+.bg-manga-tone {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklch, var(--foreground) 7%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 8px 8px;
+  mask-image: radial-gradient(
+    ellipse 85% 95% at 15% 0%,
+    black 10%,
+    transparent 72%
+  );
+}
+
+.manga-panel {
+  border: 1px solid color-mix(in oklch, var(--ink) 28%, transparent);
+  background: var(--card);
+  box-shadow: 3px 3px 0 var(--panel-shadow);
+}
+
+.manga-inset-frame {
+  border: 1px solid color-mix(in oklch, var(--ink) 22%, transparent);
+  background: var(--background);
+  box-shadow:
+    0 1px 0 color-mix(in oklch, var(--foreground) 5%, transparent) inset,
+    0 10px 28px -14px rgba(0, 0, 0, 0.32);
+}
