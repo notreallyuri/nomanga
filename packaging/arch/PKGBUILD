@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc="A manga reader with pluggable sources"
 arch=('x86_64')
 url="https://github.com/notreallyuri/nomanga"
-license=('unknown')
+license=('Apache-2.0')
 depends=('webkit2gtk-4.1' 'gtk3' 'openssl')
 makedepends=('git' 'rust' 'rust-wasm' 'trunk' 'cargo-tauri' 'pkgconf')
 provides=("$_pkgname")
@@ -19,9 +19,12 @@ sha256sums=('SKIP')
 # a shallow clone or a tree with no tags yet.
 pkgver() {
 	cd "$srcdir/$_pkgname"
-	git describe --long --tags --abbrev=7 --match 'v*' 2>/dev/null |
-		sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' ||
+	local described
+	if described="$(git describe --long --tags --abbrev=7 --match 'v*' 2>/dev/null)"; then
+		sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' <<<"$described"
+	else
 		printf "0.0.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+	fi
 }
 
 build() {
