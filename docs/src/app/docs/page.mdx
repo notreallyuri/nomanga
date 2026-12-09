@@ -1,0 +1,24 @@
+# What nomanga is
+
+A cross-platform manga reader written in Rust (Tauri v2 + Leptos), with a sandboxed WebAssembly extension model.
+
+Sources — the websites manga and chapters are fetched from — are never compiled into the app binary. Each extension is a standalone `.wasm` plugin running inside an [Extism](https://extism.org) sandbox with an explicit list of allowed hostnames.
+
+> **Status:** usable desktop app and CLI tooling. The core engine, extension ABI (`v5`–`v6`), SQLite persistence, library, reader, downloads, history, backups, and folder sync are all in place.
+
+## Key ideas
+
+- **Strict network isolation.** An extension cannot touch the filesystem or open arbitrary sockets. Every HTTP request runs through a host function that checks allowed domains on both the initial URL and any redirect hops.
+- **Identity is `(source_id, manga_id)`.** The extension ABI, SQLite tables, library shelves, reading progress, and offline downloads share the same natural keys with zero translation layer.
+- **No bundled content.** You choose which repositories to add. Adult packs ship in a separate repository so general users never see NSFW listings unless they add that catalog explicitly.
+- **Inspectable from the terminal.** [`nomanga-cli`](/docs/cli) exercises any extension headless and indexes static repositories for GitHub Pages.
+
+## Where to go next
+
+| If you want to… | Start here |
+|---|---|
+| Download or package the desktop app | [Installing nomanga](/docs/install) |
+| Add source repositories and install plugins | [Installing extensions](/docs/extensions) |
+| Learn shelves, locks, reader overrides, or sync | [Library & shelves](/docs/library) |
+| Build your own `.wasm` source in Rust | [Writing a source](/docs/writing-a-source) |
+| Understand crates, ABI, and SQLite layout | [Architecture](/docs/architecture) |

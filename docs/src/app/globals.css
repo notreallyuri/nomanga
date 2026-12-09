@@ -1,0 +1,155 @@
+@import "tailwindcss";
+
+:root {
+  --background: #faf8f3;
+  --foreground: #151417;
+  --muted: #625f5a;
+  --faint: #f1ede4;
+  --line: #dcd4c6;
+  --ink: #1e1c21;
+  --panel-shadow: rgba(21, 20, 23, 0.14);
+  --accent: #c73e2c;
+  --tok-keyword: #c73e2c;
+  --tok-character: #7c4d8f;
+  --tok-string: #2f7556;
+  --tok-constant: #2e6391;
+  --tok-comment: #8a847b;
+  --tok-punctuation: #7d776e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0d0d10;
+    --foreground: #ede9e0;
+    --muted: #938e86;
+    --faint: #15151a;
+    --line: #28262e;
+    --ink: #3c3945;
+    --panel-shadow: rgba(0, 0, 0, 0.55);
+    --accent: #eb6652;
+    --tok-keyword: #eb6652;
+    --tok-character: #c99be0;
+    --tok-string: #7cc49f;
+    --tok-constant: #88b8e6;
+    --tok-comment: #726e78;
+    --tok-punctuation: #7c7883;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-figtree);
+  --font-display: var(--font-shantell);
+  --font-mono: "Maple Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.bg-tone {
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--foreground) 11%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 9px 9px;
+  mask-image: radial-gradient(
+    ellipse 85% 90% at 22% 0%,
+    black 15%,
+    transparent 72%
+  );
+}
+
+.panel {
+  border: 1px solid color-mix(in oklab, var(--ink) 75%, transparent);
+  background: var(--faint);
+  box-shadow: 4px 4px 0 var(--panel-shadow);
+}
+
+.btn-ink {
+  border: 1px solid var(--ink);
+  background: var(--foreground);
+  color: var(--background);
+  box-shadow: 3px 3px 0 var(--accent);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease,
+    opacity 120ms ease;
+}
+
+.btn-ink:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 5px 5px 0 var(--accent);
+}
+
+.btn-paper {
+  border: 1px solid color-mix(in oklab, var(--ink) 60%, transparent);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 3px 3px 0 var(--panel-shadow);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease,
+    border-color 120ms ease;
+}
+
+.btn-paper:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 5px 5px 0 var(--panel-shadow);
+  border-color: var(--ink);
+}
+
+::selection {
+  background: color-mix(in oklab, var(--accent) 26%, transparent);
+}
+
+.tok-keyword {
+  color: var(--tok-keyword);
+}
+
+.tok-operator {
+  color: var(--tok-keyword);
+  opacity: 0.78;
+}
+
+.tok-character {
+  color: var(--tok-character);
+}
+
+.tok-label {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.tok-string,
+.tok-escape {
+  color: var(--tok-string);
+}
+
+.tok-constant,
+.tok-number {
+  color: var(--tok-constant);
+}
+
+.tok-variable {
+  color: var(--foreground);
+}
+
+.tok-comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+
+.tok-punctuation {
+  color: var(--tok-punctuation);
+}

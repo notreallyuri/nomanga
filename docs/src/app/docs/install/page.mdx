@@ -1,0 +1,110 @@
+import { DownloadCard } from "@/components/download-card";
+
+# Installing nomanga
+
+Prebuilt bundles for **Windows**, **macOS**, and **Linux** (plus prebuilt `nomanga-cli` binaries) are produced by the release workflow on GitHub.
+
+<DownloadCard />
+
+## Platform notes
+
+| Platform | Artifact | Notes |
+|---|---|---|
+| Windows | `.exe` (NSIS), `.msi` | Unsigned — SmartScreen shows a dismissible warning. The NSIS installer uses `currentUser` mode (no admin prompt). |
+| macOS | `.dmg` (universal) | Unsigned — Gatekeeper blocks unnotarized apps on double-click. Right-click → **Open**, or run the quarantine command below. |
+| Debian / Ubuntu | `.deb` | Built on Ubuntu 24.04 (`glibc 2.39` or newer). |
+| Fedora | `.rpm` | Install with `dnf`; `.AppImage` works as a fallback if package names differ. |
+| NixOS | Flake (`github:notreallyuri/nomanga`) or `.AppImage` | Add the flake as an input in NixOS / Home Manager, or run the AppImage via `appimage-run`. |
+| Arch Linux | `packaging/arch/PKGBUILD` | Recommended over the AppImage on Arch. |
+| Other Linux | `.AppImage` | Portable bundle for distros with `glibc 2.39+` and FUSE. |
+
+### macOS Gatekeeper quarantine
+
+After dragging `nomanga.app` into `/Applications`:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/nomanga.app
+```
+
+## Linux
+
+### Debian & Ubuntu
+
+On Ubuntu 24.04+, Debian 13+, or distributions with `glibc 2.39` or newer, install the `.deb` release asset directly:
+
+```sh
+sudo apt install ./nomanga_*.deb
+```
+
+### Fedora
+
+Install the `.rpm` release asset with `dnf`:
+
+```sh
+sudo dnf install ./nomanga-*.rpm
+```
+
+If an RPM dependency name differs on a specific Fedora release, download the `.AppImage` asset instead.
+
+### NixOS
+
+Add nomanga to your flake `inputs`:
+
+```nix
+inputs = {
+  nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  nomanga = {
+    url = "github:notreallyuri/nomanga";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+};
+```
+
+Then install `default` (or `nomanga` and `nomanga-cli`) in NixOS or Home Manager:
+
+```nix
+environment.systemPackages = [
+  inputs.nomanga.packages.${pkgs.stdenv.hostPlatform.system}.default
+  # inputs.nomanga.packages.${pkgs.stdenv.hostPlatform.system}.nomanga-cli
+];
+```
+
+Or apply `inputs.nomanga.overlays.default` in `nixpkgs.overlays` to expose `pkgs.nomanga` and `pkgs.nomanga-cli`.
+
+To run without installing:
+
+```sh
+nix run github:notreallyuri/nomanga
+nix run github:notreallyuri/nomanga#nomanga-cli -- --help
+```
+
+If you prefer a prebuilt binary without compiling or do not use flakes, run the `.AppImage` release with `appimage-run`:
+
+```sh
+nix-shell -p appimage-run --run "appimage-run ./nomanga_*.AppImage"
+```
+
+Or enable AppImage binfmt support in your NixOS configuration so `.AppImage` binaries launch directly:
+
+```nix
+programs.appimage = {
+  enable = true;
+  binfmt = true;
+};
+```
+
+Tiling window managers such as Hyprland, Sway, i3, and niri are detected automatically and hide window minimize, maximize, and close buttons, while GNOME and KDE Plasma follow desktop button-layout preferences.
+
+### Arch Linux
+
+Do **not** build the AppImage locally on Arch (`linuxdeploy`'s GTK plugin breaks against `gdk-pixbuf2` 2.44+). Use the PKGBUILD included in the repo:
+
+```sh
+git clone https://github.com/notreallyuri/nomanga.git
+cd nomanga/packaging/arch
+makepkg -si
+```
+
+> Both the Windows SmartScreen notice and the macOS Gatekeeper warning come from the lack of paid OS code-signing certificates, not anything missing in the bundle.
+
+See [Building & packaging](/docs/building) if you want to run a development build from source.

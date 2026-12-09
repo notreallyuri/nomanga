@@ -1,0 +1,84 @@
+# Building & packaging
+
+Prerequisites: a Rust toolchain (`edition = "2024"`), the `wasm32-unknown-unknown` target, `trunk`, `tauri-cli` (`v2`), and the [Tauri v2 system dependencies](https://tauri.app/start/prerequisites/) for your OS.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk tauri-cli
+```
+
+## Desktop app (`client-leptos`)
+
+`client-leptos/Trunk.toml` downloads standalone `tailwindcss` (`4.3.0`) automatically, so building the Leptos desktop app needs no Node installation.
+
+```sh
+cd client-leptos
+SQLX_OFFLINE=true cargo tauri dev     # run the app
+SQLX_OFFLINE=true cargo tauri build   # production bundle
+```
+
+Because `client-leptos` shares `nomanga-dto` and `nomanga-core` directly in Rust, no separate TypeScript binding generation step is needed.
+
+## Linux system dependencies
+
+### NixOS & Nix (`flake.nix`)
+
+The repository `flake.nix` provides a ready-to-build `devShells.default` for `x86_64-linux` and `aarch64-linux` with `rust-overlay` (including `wasm32-unknown-unknown`), `trunk`, `cargo-tauri`, `webkitgtk_4_1`, `gtk3`, `glib-networking` (`GIO_MODULE_DIR`), and `gsettings-desktop-schemas` (`XDG_DATA_DIRS`):
+
+```sh
+nix develop
+cd client-leptos
+SQLX_OFFLINE=true cargo tauri dev
+```
+
+### Fedora
+
+```sh
+sudo dnf install webkit2gtk4.1-devel openssl-devel curl wget file libappindicator-gtk3-devel librsvg2-devel gtk3-devel
+```
+
+### Debian & Ubuntu
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libxdo-dev libssl-dev libgtk-3-dev patchelf
+```
+
+### Arch Linux
+
+```sh
+sudo pacman -S --needed webkit2gtk-4.1 gtk3 openssl base-devel
+```
+
+## Tests & CI checks
+
+```sh
+SQLX_OFFLINE=true cargo test --workspace
+SQLX_OFFLINE=true cargo check -p client-leptos-ui --target wasm32-unknown-unknown
+SQLX_OFFLINE=true cargo check --workspace --all-targets
+```
+
+`packages/host/tests/reinstall.rs` (and sibling `packages/host/tests/`) exercise a real extension when `TEST_WASM` is provided:
+
+```sh
+TEST_WASM=/path/to/extension.wasm cargo test -p nomanga-host --test reinstall
+```
+
+## Packaged builds & signing
+
+The release workflow compiles bundles across Linux, macOS, and Windows and attaches `nomanga-cli` binaries for each OS:
+
+- **Windows** — NSIS `.exe` (`installMode: "currentUser"`) and `.msi`
+- **macOS** — Universal `.dmg` (`aarch64-apple-darwin` + `x86_64-apple-darwin`)
+- **Linux** — `.deb`, `.rpm`, and `.AppImage` (built on Ubuntu 24.04)
+
+Because paid Apple Developer and Windows Authenticode certificates are not configured, desktop installers currently ship unsigned (see [Installing nomanga](/docs/install) for SmartScreen and Gatekeeper instructions).
+
+### Linux packaging notes
+
+- **NixOS:** `flake.nix` exposes `packages.<system>.default` (`nomanga`), `packages.<system>.nomanga-cli`, `overlays.default`, and `devShells.<system>.default` for `x86_64-linux` and `aarch64-linux`.
+- **Arch Linux:** Use `packaging/arch/PKGBUILD` rather than building an AppImage locally (`linuxdeploy`'s GTK plugin copies `/usr/lib/gdk-pixbuf-2.0/2.10.0`, which newer `gdk-pixbuf2` removes). Note that `cargo` names the unbundled binary after the crate while Tauri's `productName` renames packaged bundles to `nomanga`.
+- **Local desktop entry:** `packaging/install-local.sh` registers `packaging/nomanga.desktop` (`MimeType=x-scheme-handler/nomanga`) for local dev builds on FHS distros.
+
+## Building extensions
+
+Extensions target WebAssembly independently. Each extension repository sets `wasm32-unknown-unknown` in `.cargo/config.toml`, so `cargo build --release` emits a `.wasm` directly. See [Writing a source](/docs/writing-a-source).

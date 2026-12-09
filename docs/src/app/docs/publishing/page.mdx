@@ -1,0 +1,128 @@
+# Publishing a repository
+
+A repository is a **static directory**: a JSON index beside the `.wasm` files it describes. There is no central registry — commit the directory and serve it anywhere.
+
+## The short version
+
+Both official extension packs include a `publish.sh` doing this:
+
+```sh
+cargo build --release
+mkdir -p docs && cp target/wasm32-unknown-unknown/release/*.wasm docs/
+
+nomanga-cli index --name "My pack" \
+  --description "What it is." \
+  --website "https://github.com/you/my-pack" \
+  --out docs/index.min.json --json \
+  --html docs/index.html \
+  docs/*.wasm
+```
+
+Commit `docs/`, push, and deploy with GitHub Actions Pages. Users add `https://you.github.io/my-pack/index.min.json` (or click **Open in nomanga** on `index.html`).
+
+## Getting the CLI
+
+Download a prebuilt binary from [Releases](https://github.com/notreallyuri/nomanga/releases) (`nomanga-cli-linux`, `-macos`, `-windows.exe`), or build from source:
+
+```sh
+cargo install --git https://github.com/notreallyuri/nomanga nomanga-cli
+```
+
+Building compiles `wasmtime`, which takes a few minutes — the prebuilt binary exists to avoid that.
+
+## Hosting on GitHub Pages
+
+Use **Settings → Pages → Source: GitHub Actions** with a static deploy workflow:
+
+```yaml
+name: Pages
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+Avoid **"Deploy from a branch"** — that path runs Jekyll over `docs/` even with a `.nojekyll` file in some default setups.
+
+`raw.githubusercontent.com/<you>/<repo>/main/docs/index.min.json` also works with zero configuration for quick testing, though it is rate-limited compared to GitHub Pages.
+
+## The index format
+
+Plain JSON — small packs can even write it by hand:
+
+```json
+{
+  "index_version": 1,
+  "name": "My pack",
+  "description": "Optional.",
+  "website": "https://github.com/you/my-pack",
+  "extensions": [
+    {
+      "info": {
+        "id": "dev.you.mypack",
+        "name": "My Pack",
+        "version": "0.1.0",
+        "abi_version": 6,
+        "author": "you",
+        "website": null
+      },
+      "download_url": "extension_mypack.wasm",
+      "sources": [
+        {
+          "id": "com.example.en",
+          "name": "Example",
+          "version": "1.0",
+          "language": "en",
+          "base_url": "https://example.org",
+          "icon_url": null,
+          "hosts": ["example.org"],
+          "nsfw": false,
+          "challenge": null
+        }
+      ]
+    }
+  ]
+}
+```
+
+`download_url` can be a **relative filename**, resolved against wherever `index.min.json` was fetched from. Use `--base-url` with `nomanga-cli index` only when `.wasm` files live elsewhere, such as release assets.
+
+Nothing in the index is trusted: nomanga re-reads the `.wasm` through `ExtensionMetadata::inspect` on install, so a mismatched `abi_version` or fabricated source list is caught immediately. `nomanga-cli index` validates duplicate extension IDs, source IDs, and `.wasm` filenames before writing output so bad catalogs fail at build time.
+
+## Source icons
+
+Because `SourceInfo.icon_url` renders directly inside the app, external URLs leak browsing activity to source websites on Browse/Sources screens. Embed icons as data URIs with `nomanga-cli icon`:
+
+```sh
+nomanga-cli icon https://example.org/favicon.ico --out icons/example.txt
+```
+
+Keeping icons inside the `.wasm` ensures both installed extensions and generated indexes share them automatically. For large repositories with dozens of sources, relative `icons/` paths served beside the index remain supported to keep `index.min.json` compact.
+
+## Releasing a new version
+
+Bump `version` in `Cargo.toml` — `register_sources!` reads `env!("CARGO_PKG_VERSION")` directly — rerun `publish.sh`, commit, and push. Users see an **Update** button in Settings → Extensions after clicking **Check for updates**.

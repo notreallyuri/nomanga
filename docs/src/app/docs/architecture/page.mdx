@@ -1,0 +1,78 @@
+# Architecture
+
+```
+┌───────────────────────────────────────────────────────────┐
+│  client-leptos (Tauri v2 + Leptos CSR WASM + Tailwind v4) │  UI
+│  └─ src-tauri  ── #[tauri::command]s + state + downloads  │
+├───────────────────────────────────────────────────────────┤
+│  nomanga-dto        shared IPC DTOs & settings types      │
+│  nomanga-services   SQLite (sqlx) persistence & sync      │
+│  nomanga-host       Extism host, registry, rate limits    │
+│  nomanga-core       shared domain model & extension ABI   │
+├───────────────────────────────────────────────────────────┤
+│  *.wasm sources     (sandboxed, host-allowlisted)         │  nomanga-sdk
+└───────────────────────────────────────────────────────────┘
+```
+
+A **source** implements the `Source` trait (`homepage`, `search`, `manga`, `chapters`, `pages`, …). One `.wasm` **extension** can bundle multiple sources. On startup and install, the host inspects each module, verifies its `abi_version`, and runs it under an explicit host allow-list.
+
+Identity everywhere is `(source_id, manga_id)` — the same natural keys used by the ABI and SQLite schema, keeping fetches, library shelves, progress, and downloads aligned without translation layers.
+
+## Crates
+
+| Crate / dir | Name | Role |
+|---|---|---|
+| `packages/core` | `nomanga-core` | Shared data model (`Manga`, `Chapter`, `Page`, `Homepage`) and extension ABI types (`SourceInfo`, `Challenge`, filters, settings, `RepositoryIndex`). |
+| `packages/dto` | `nomanga-dto` | Shared IPC transfer types and app/library/reader/system settings shared between `src-tauri` and the Leptos UI. |
+| `packages/host` | `nomanga-host` | Extism host (`ExtensionMetadata::inspect`, `compile`, `activate`, `Registry`, transport, cookie jar, and per-source rate limiter). |
+| `packages/sdk` | `nomanga-sdk` | Guest-side SDK and parser helpers for authoring `.wasm` sources. See [Writing a source](/docs/writing-a-source). |
+| `packages/services` | `nomanga-services` | SQLite persistence via `sqlx`: library, categories, Argon2 locks, read history & progress, downloads, per-source config, reader overrides, repositories, atomic backup & folder sync. |
+| `cli` | `nomanga-cli` | Inspect and test `.wasm` extensions without the desktop app, build repository indexes, and pre-bake icons. See [CLI reference](/docs/cli). |
+| `client-leptos` | `client-leptos-ui` & `nomanga-client-leptos` | Tauri v2 desktop backend and Leptos WebAssembly frontend. |
+
+## The extension ABI
+
+`packages/core/src/extension/source.rs` defines the compatibility window:
+
+```rust
+pub const ABI_VERSION: u32 = 6;
+pub const ABI_MIN_SUPPORTED: u32 = 5;
+```
+
+- `ABI_VERSION` increments whenever anything on the guest-facing contract changes (exported functions, host imports, or serialized payloads).
+- `ABI_MIN_SUPPORTED` moves only on breaking changes; additive struct fields with `#[serde(default)]` (like `SourceInfo.challenge` added in v6) keep older v5 extensions loadable.
+
+Compiled extensions stay separated from per-call instances: Cranelift compilation happens once, while linear memory is instantiated per call so large chapter lists do not pin heap memory indefinitely. Idle compiled plugins evict after inactivity and recompile transparently on the next call.
+
+## The network boundary
+
+Extensions never reach the network on their own. `nomanga_fetch` is registered as an Extism host function (`nomanga_sdk::guest::send()`), and Extism's built-in HTTP allow-list stays empty so extensions cannot bypass redirect validation:
+
+- **Host allow-list enforcement.** Parsed via `url::Url`, limited to `http`/`https`, with wildcard matching (`*.example.com` rejects `example.com.evil.com`), re-checked on every redirect hop.
+- **Per-source queuing & rate limits.** `Source::rate_limits()` queues concurrent calls smoothly per method and honors `Retry-After` backoff on HTTP 429 (bounded between 30s default and 300s cap).
+- **Shared cookie jar.** Shared across extension calls, the Tauri image proxy, and the download worker, preserving response and guest-set cookies under matching domain/path rules.
+- **Network call log.** Optional ring-buffer logging under **Settings → Developer** for debugging source requests, with sensitive headers/secrets redacted on export.
+
+`ExtensionMetadata::inspect` wires a `transport::denied()` stub so reading metadata from untrusted binaries can never make network calls.
+
+## Data & persistence
+
+SQLite runs via `sqlx` in `packages/services`:
+
+- `manga`, `cached_chapter`, `source_cache` — series and chapter metadata caches
+- `library_entry`, `category`, `library_entry_category`, `category_options` — shelves, ordering, colors/icons, and Argon2id password locks
+- `read_chapter`, `read_progress` — chapter completion flags and exact page resume positions
+- `reader_override` — Global → Source → Manga reader layering
+- `download_chapter`, `download_pending` — persistent offline download index and recovery queue
+- `source_preference`, `source_setting`, `extension_repository` — per-source visibility/settings and added catalogs
+
+### The sqlx offline cache
+
+Compile-time SQL checks use the committed cache in `packages/services/.sqlx` when `SQLX_OFFLINE=true`:
+
+```sh
+cd packages/services
+cargo sqlx prepare -- --all-targets
+```
+
+Pass `--all-targets` so queries used exclusively in tests are cached as well, and commit updated `.sqlx/` files whenever SQL changes.

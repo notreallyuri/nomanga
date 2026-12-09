@@ -1,7 +1,6 @@
 # Writing a source
 
-A **source** is one site. An **extension** is one `.wasm` bundling one or more
-sources. This walks through building one from nothing.
+A **source** is one site. An **extension** is one `.wasm` bundling one or more sources. This guide walks through building one from scratch.
 
 You will need the `wasm32-unknown-unknown` target:
 
@@ -41,10 +40,9 @@ strip = true
 
 `crate-type = ["cdylib"]` is what produces a `.wasm` rather than an rlib.
 
-`Cargo.lock` pins the resolved SDK commit, so it only moves when you ask:
-`cargo update -p nomanga-sdk`.
+`Cargo.lock` pins the resolved SDK commit, so it only moves when you ask: `cargo update -p nomanga-sdk`.
 
-Pin the target so you never have to pass `--target`, in `.cargo/config.toml`:
+Pin the target in `.cargo/config.toml` so you never have to pass `--target`:
 
 ```toml
 [build]
@@ -53,11 +51,9 @@ target = "wasm32-unknown-unknown"
 
 ## 2. Implement `Source`
 
-The trait lives in `nomanga_sdk::extension::source`. Only `info`, `homepage`,
-`search`, `manga`, `chapters` and `pages` are required; the rest have defaults.
+The trait lives in `nomanga_sdk::extension::source`. Only `info`, `homepage`, `search`, `manga`, `chapters`, and `pages` are required; the rest have defaults.
 
-Start with `info` — this is the source's identity and, crucially, its network
-allow-list:
+Start with `info` — this is the source's identity and its network allow-list:
 
 ```rust
 use nomanga_sdk::prelude::*;
@@ -81,15 +77,13 @@ impl Source for ExampleSource {
                 "example.org".into(),
                 "*.example.org".into(),   // image CDNs usually need this
             ],
+            challenge: None,
         }
     }
 }
 ```
 
-`id` is the primary key for everything the user saves — library entries, read
-progress, downloads all reference it. **Changing it orphans their data**, so pick
-it once. `hosts` is enforced by the host: a request to anything not listed fails,
-so include every CDN the site's images come from.
+`id` is the primary key for everything the user saves — library entries, read progress, and downloads all reference it. **Changing it orphans their data**, so pick it once. `hosts` is enforced by the host on both requests and redirects, so include every CDN the site's images come from.
 
 ## 3. Fetch and parse
 
@@ -122,23 +116,20 @@ let cover = attr(root, "img.cover", "src")?;
 let card = select_one(root, "div.card")?;               // ElementRef
 ```
 
-Also there: `encode_query`, `encode_path`, `last_path_segment`, and
-`select_containing` for "the row whose label says X".
+Also included: `encode_query`, `encode_path`, `last_path_segment`, and `select_containing` for locating rows by label.
 
 ## 4. Return the model types
 
 | Method | Returns | Notes |
 |---|---|---|
-| `homepage` | `Homepage` | Named sections of `MangaSimple`, each with an id you get back in `section()` for "View more" |
-| `search` | `MangaPage` | `{ items, has_next }` — `has_next` drives the pager |
+| `homepage` | `Homepage` | Named sections of `MangaSimple`, each with an id passed back to `section()` for "View more" |
+| `search` | `MangaPage` | `{ items, has_next }` — `has_next` drives pagination |
 | `section` | `MangaPage` | Optional; paginates one homepage section |
-| `manga` | `Manga` | `id`, `title`, `description`, `tags`, `cover_url`, `author`, `artist`, `status`, `last_updated`, optional `rating`/`views` |
+| `manga` | `Manga` | `id`, `title`, `description`, `tags`, `cover_url`, `author`, `artist`, `status`, `last_updated`, optional `rating` / `views` |
 | `chapters` | `Vec<Chapter>` | `number` is `f32`, so `10.5` works; `volume`, `scanlator`, `page_count` optional |
 | `pages` | `Vec<Page>` | `{ number, image_url }`, ordered |
 
-`manga_id` and `chapter_id` are yours to define — whatever you need to rebuild a
-URL. A slug is usually better than a numeric id, since it survives the site
-redesigning its routes.
+`manga_id` and `chapter_id` are yours to define — whatever you need to rebuild a URL. A slug is usually better than a numeric ID since it survives route redesigns.
 
 ## 5. Register the extension
 
@@ -163,15 +154,13 @@ nomanga_sdk::register_sources! {
 }
 ```
 
-The macro generates every plugin export. Taking `version` from
-`env!("CARGO_PKG_VERSION")` means bumping `Cargo.toml` is all a release needs —
-the published index reads this back out of the built binary.
+The macro generates every plugin export. Reading `version` from `env!("CARGO_PKG_VERSION")` means bumping `Cargo.toml` is all a release needs — the published index inspects this back out of the built binary.
 
 ## 6. Build and test it
 
 ```sh
 cargo build --release
-# → target/wasm32-unknown-unknown/release/extension_mypack.wasm
+# -> target/wasm32-unknown-unknown/release/extension_mypack.wasm
 ```
 
 Exercise it without launching the app:
@@ -186,16 +175,13 @@ nomanga-cli --wasm $W --source com.example.en chapters <manga_id>
 nomanga-cli --wasm $W --source com.example.en pages <manga_id> <chapter_id>
 ```
 
-This is the fast loop — it needs no app, no database and no install. See the
-[CLI reference](cli.md).
+This is the fast loop — no app, no database, and no install. See the [CLI reference](/docs/cli).
 
-When it works, install it through **Settings → Extensions → Install from file…**,
-or [publish a repository](publishing.md).
+Once it works, load it via **Settings → Extensions → Install from file…**, or [publish a repository](/docs/publishing).
 
 ## Optional: filters
 
-Declared with builders; the user's picks come back in `SearchQuery.filters`, read
-by id:
+Declared with builders; the user's picks come back in `SearchQuery.filters`, read by ID:
 
 ```rust
 fn filters(&self) -> Vec<Filter> {
@@ -221,14 +207,13 @@ fn search(&self, query: SearchQuery) -> SourceResult<MangaPage> {
         url.push_str(&format!("&status={status}"));
     }
     // filters.excluded("tags") for the negative side of a tri-state
-    // …
+    todo!()
 }
 ```
 
 ## Optional: settings
 
-For API keys, preferred language, content ratings. Declared with `Setting::*`,
-read back through `guest`:
+For API keys, preferred language, or content ratings, declare `Setting::*` and read back via `guest`:
 
 ```rust
 fn settings(&self) -> Vec<Setting> {
@@ -246,9 +231,7 @@ fn settings(&self) -> Vec<Setting> {
 }
 ```
 
-Defaults are constructor arguments (`toggle`, `number`), not chained — the only
-chainable is `.with_description()`. A `select` has no default, so read it with
-`setting_or` and supply the fallback there.
+Defaults are constructor arguments (`toggle`, `number`), not chained — the only chainable helper is `.with_description()`. A `select` has no default, so supply one with `setting_or`:
 
 ```rust
 let lang = guest::setting_or("lang", "en");
@@ -257,9 +240,7 @@ let key = guest::setting("api_key");            // Option<String>
 let ratings = guest::setting_list("ratings");   // multi-select
 ```
 
-Use `Setting::secret` for anything credential-shaped. The debug export redacts
-values whose key looks secret, and that redaction is what makes those files safe to
-paste into a public issue tracker.
+Use `Setting::secret` for credentials. The debug export redacts secret values so exported logs stay safe to share in issue reports.
 
 ## Optional: rate limits
 
@@ -272,14 +253,24 @@ fn rate_limits(&self) -> Vec<RateLimit> {
 }
 ```
 
-The host delays rather than drops. Note this throttles **calls to the method**, not
-requests made inside one — a `pages()` that loops over 40 images internally is one
-call, and the loop is unthrottled.
+The host delays rather than drops. Note this throttles **calls to the method**, not requests made inside one call — a `pages()` that loops over 40 requests counts as a single call.
+
+## Optional: challenges
+
+If an endpoint puts a managed browser challenge (such as Cloudflare) in front of a route, declare `challenge` inside `SourceInfo`:
+
+```rust
+challenge: Some(Challenge {
+    url: format!("{DOMAIN}/manga-list"),
+    cookies: vec!["cf_clearance".into()],
+}),
+```
+
+Users can solve that route in a separate window under **Settings → Sources → Verify**, copying named cookies into the shared jar. Keep in mind that TLS/HTTP-fingerprint gates still reject replayed cookies if the origin checks JA3/HTTP2 signatures beyond cookies.
 
 ## Icons
 
-`icon_url` is rendered directly by the app, so a link to the site's favicon means a
-request to that site on every Browse and Sources screen. Bake it in instead:
+`icon_url` is rendered directly by the app, so a hotlinked favicon pings the origin site on every Browse and Sources screen. Bake icons in instead:
 
 ```sh
 nomanga-cli icon https://example.org/favicon.ico --out icons/example.txt
@@ -289,26 +280,14 @@ nomanga-cli icon https://example.org/favicon.ico --out icons/example.txt
 icon_url: Some(include_str!("../../../icons/example.txt").into()),
 ```
 
-The command normalises to a 64×64 PNG data URI and accepts a local file, which
-several real sources need — a favicon behind Cloudflare cannot be fetched at all,
-and some sites serve their real logo from somewhere other than `/favicon.ico`.
+The command normalizes to a 64×64 PNG `data:` URI and accepts a local file when favicons sit behind bot protection or live outside `/favicon.ico`.
 
 ## Things that will bite you
 
-- **Hotlink-protected images.** Many CDNs 403 without a `Referer`. The app's image
-  proxy sends the source's `base_url` automatically, so returning the plain URL is
-  usually right — but if the CDN wants something else, set it during `pages()`.
-- **Cookie-shielded CDNs.** `guest::set_cookie()` writes into the jar the app's
-  image proxy and download worker share, so a token minted inside `pages()` is
-  still there when the images are fetched.
-- **Cloudflare.** A challenge cannot be solved from inside the sandbox. Sources
-  behind one work only for endpoints that answer unauthenticated.
-- **Test against saved HTML.** Sites change. Keeping fixtures and unit-testing the
-  parsers means a break is a failing test rather than a mystery in the app.
+- **Hotlink-protected images.** Many CDNs 403 without a `Referer`. The app's image proxy sends the source's `base_url` automatically; set custom headers in `pages()` when a CDN wants something else.
+- **Cookie-shielded CDNs.** `guest::set_cookie()` writes into the shared jar used by transport, the image proxy, and the download worker, carrying cookies from `pages()` over to image fetches.
+- **Test against saved HTML.** Keep HTML/JSON fixtures beside your source crate and unit-test parsers so site layout changes break fast in tests rather than silently in the app.
 
-## A complete example
+## Complete examples
 
-[nomanga-extension-mainpack](https://github.com/notreallyuri/nomanga-extension-mainpack)
-has five working sources covering the range: a JSON API (MangaDex), plain scraping
-(MangaPill), cursor-only pagination, and a site needing a fingerprint handshake
-before its CDN will serve images (MadaraDex, in the nsfw pack).
+[nomanga-extension-mainpack](https://github.com/notreallyuri/nomanga-extension-mainpack) covers a JSON API (MangaDex), HTML scraping (MangaPill), cursor pagination, and real-world sites.

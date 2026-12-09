@@ -1,0 +1,29 @@
+# Library & shelves
+
+Your library stores saved series and reading state locally in SQLite. Adding a series saves it straight into your chosen categories (or your default shelf) and tracks unread counts locally.
+
+## Categories
+
+Manage categories from **Settings → Library**:
+
+- **Reorder shelves** to control the tab order on the Library screen.
+- **Default category** receives series added without explicit category selection.
+- **Hidden (private) shelves** stay excluded from the **All** view so private collections only show when explicitly selected.
+- **Skip updates** excludes a shelf (for example, completed or paused series) from library chapter checks.
+- **Per-category sort, color, and icon** customize how each shelf looks and sorts (`Added`, `Title`, or `Unread`).
+
+You can also multi-select series directly in the Library to move entries across shelves or remove them in bulk.
+
+## Category locks
+
+Categories can require a shared library password configured in **Settings → Library** (stored salted and hashed with Argon2id). You choose when locked shelves relock under **Lock policy**:
+
+- **Every visit** — asks for the password every time you open a locked shelf.
+- **Until leave** — stays unlocked while you stay in the library and relocks when navigating away.
+- **Idle timeout** — relocks after inactivity (tracked across clicks, keys, and scrolling) or app restart.
+
+## Updates & background checks
+
+- **Manual checks:** Trigger **Refresh library** from the sidebar or Updates view (global, per-category, or per-series), and cancel any in-flight refresh at any time.
+- **Check on startup:** Enable under **Settings → System** to run a silent update check at launch; series checked recently are throttled on the backend so restarts stay light.
+- **Notifications:** New chapters appear under **Updates** and can trigger native desktop notifications when found.

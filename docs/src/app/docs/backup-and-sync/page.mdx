@@ -1,0 +1,34 @@
+# Backup & sync
+
+Every piece of state you accumulate — library entries, categories, read chapters, resume pages, reader overrides, source preferences/settings, and configured repositories — can be exported cleanly or kept synchronized across machines.
+
+## Gzipped JSON backups
+
+Open **Settings → System → Backup** to export or restore `.backup` files (gzip-compressed JSON, schema version `1`):
+
+- **Merge mode** — adds missing entries, categories, and read chapters from the snapshot without discarding local data, and keeps whichever `read_progress` timestamp is newer.
+- **Replace mode** — restores the device cleanly to match the snapshot (`backup` resets library, cached chapters, source state, and repositories atomically inside a transaction).
+- **Safety limits** — backup decompression caps at `64 MiB` uncompressed to guard against corrupted or malformed archives.
+
+Category passwords are local credentials and are **not** embedded in backups; locked categories import unlocked when no local password is configured.
+
+## Folder sync & hooks
+
+Under **Settings → System → Sync**, configure a device name and a shared directory (such as a Syncthing folder, NAS mount, or cloud-synced directory):
+
+- **Push** exports an atomic timestamped snapshot alongside `latest.json` and prunes old snapshots from that device (keeping the latest 5 per device prefix).
+- **Pull** inspects `latest.json`, verifies the filename stays within the sync folder, loads the snapshot, and applies it.
+
+### Pre-pull & post-push hooks
+
+When your remote lives somewhere a filesystem cannot mount directly (for example, `rclone`, `rsync`, or `git`), configure optional shell commands under **pre-pull** and **post-push** hooks (`300s` timeout).
+
+Use these placeholders in your command:
+
+| Placeholder | Value passed via environment |
+|---|---|
+| `{folder}` | Full path to the configured sync folder |
+| `{folder_parent}` | Parent directory of the sync folder |
+| `{folder_name}` | Base directory name of the sync folder |
+
+nomanga passes values through environment variables (`NOMANGA_SYNC_FOLDER`, `NOMANGA_SYNC_FOLDER_PARENT`, `NOMANGA_SYNC_FOLDER_NAME`) rather than raw string interpolation, so directory paths containing spaces or shell characters stay safe.

@@ -1,0 +1,38 @@
+# Reader & downloads
+
+The reader adapts to traditional manga pages, double-page spreads, and long vertical webtoons without reconfiguring everything per chapter.
+
+## Layouts & zoom
+
+Configure defaults in **Settings → Reader**:
+
+- **Page layout**
+  - `Single page` — one image centered per step.
+  - `Double page` — cover stays solo (`page 1`), and subsequent pages pair cleanly (`2–3`, `4–5`, …).
+  - `Vertical scroll` — continuous seamless strip suited for webtoons and long-strip chapters.
+- **Reading direction** — `Left to right` or `Right to left` (reverses both arrow keys and side tap zones in paged modes).
+- **Zoom behavior** — `Fit width`, `Fit height`, `Actual size`, or `Manual` (optional `Remember zoom` persists zoom adjustments across chapters).
+
+## Global → Source → Manga overrides
+
+Reader settings cascade through three layers:
+
+1. **Global defaults** in **Settings → Reader**
+2. **Source overrides** (for example, forcing `Vertical scroll` across a webtoon source)
+3. **Per-manga overrides** directly inside the reader's settings drawer or on a series page
+
+Any field left on `Inherit` falls back cleanly to the layer above.
+
+## Controls & prefetching
+
+- **Keyboard:** `ArrowLeft` / `ArrowRight` (direction-aware in paged modes), `Space` / `PageDown` to advance, `PageUp` to step back, `F` to toggle fullscreen, and `Escape` to leave fullscreen or return to the manga page.
+- **Chrome & scrubber:** Click/tap the center zone (or move around the page scrubber at the bottom) to reveal header and chapter controls; drag the scrubber to preview page numbers before jumping.
+- **Prefetching:** While reading, nomanga prefetches pages for the next chapter automatically and warms upcoming images into memory.
+
+## Offline downloads
+
+Chapters can be queued individually or in batches from any manga page and managed from **Downloads** in the navigation bar:
+
+- **Queue persistence:** Pending downloads are recorded in SQLite before execution, so closing the app mid-batch resumes on the next launch.
+- **Controls:** Pause/resume the whole queue or cancel individual chapters without corrupting files — downloaded chapters stage outside the final directory and move into place atomically.
+- **Seamless fallback:** Opening a downloaded chapter reads straight from disk via Tauri's asset scope (`$APPDATA/downloads`) with zero network calls.

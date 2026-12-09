@@ -1,0 +1,51 @@
+import { RepoCards } from "@/components/repo-cards";
+import { ExtensionsPreview } from "@/components/screens";
+
+# Installing extensions
+
+nomanga ships with no built-in sources. You add them by pointing the app at a **repository** — a static URL serving a JSON index of what a publisher offers.
+
+Open **Settings → Extensions**, expand **Repositories**, paste an index URL and press **Add**, or click **Open in nomanga** on a repository below. What that repository offers then appears under **Available**.
+
+<ExtensionsPreview />
+
+## Official packs
+
+Adult sources live in a separate repository by design: they stay invisible unless you add that second catalog explicitly, so no content filter is required on the main pack.
+
+<RepoCards />
+
+Each repository also serves a browsable HTML landing page at its root URL listing its declared hosts and providing an **Open in nomanga** button.
+
+## What you are trusting
+
+A repository URL carries compiled WebAssembly written outside the app. Two mechanisms keep it contained, and one is shown to you upfront:
+
+- **The WASM sandbox.** An extension cannot access your disk, and it cannot reach the network directly — every request runs through a host function (`nomanga_fetch`).
+- **The declared host allow-list.** Every extension names the domains it intends to contact. Installing displays that exact list for confirmation, and the host rejects requests or HTTP redirects to any other domain.
+
+The repository JSON itself is **not** trusted. When installing, nomanga reads the downloaded `.wasm` binary directly via `ExtensionMetadata::inspect` and checks `abi_version` (supported range: `5`–`6`), version, source IDs, and host allow-lists from the binary itself.
+
+## Installing from a `nomanga://` link
+
+The **Open in nomanga** button triggers a `nomanga://add-repo?url=…` deep link. The app focuses itself, navigates to **Settings → Extensions**, and asks you to confirm adding that repository.
+
+A deep link can only ever **queue adding a repository**. It never installs extensions silently — installing a `.wasm` still requires confirming its declared host list.
+
+If clicking a link does nothing, check OS scheme registration:
+
+- **Linux** — provided by `MimeType=x-scheme-handler/nomanga` in the desktop entry installed by the `.deb` / `.rpm` bundles, the Nix flake package (`github:notreallyuri/nomanga`), the Arch PKGBUILD, or `packaging/install-local.sh`. Verify with `xdg-mime query default x-scheme-handler/nomanga`.
+- **Windows / macOS** — registered by the NSIS installer and app bundle respectively.
+
+## Updating & troubleshooting sources
+
+- **Checking for extension updates:** Open **Settings → Extensions → Check for updates** to refresh all configured repositories. Any extension offered at a different version displays an **Update** button.
+- **Bot challenges:** If a source declares a managed challenge route, open **Settings → Sources**, select the source, and click **Verify** to clear the challenge in a temporary browser window and harvest clearance cookies for the shared HTTP jar.
+
+## Installing from a local file
+
+Use **Install from file…** in **Settings → Extensions** to load a `.wasm` directly from disk — useful while developing your own source. It goes through the exact same binary inspection and sandbox enforcement as a repository install.
+
+## Removing extensions
+
+Removing an installed extension deletes the `.wasm`, stored settings, per-source preferences, and cached metadata. Library entries and downloaded chapters survive because they are keyed by `(source_id, manga_id)`, and they reattach automatically if you reinstall.

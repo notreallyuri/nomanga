@@ -1,0 +1,62 @@
+# CLI reference
+
+`nomanga-cli` runs and inspects extension `.wasm` files without launching the desktop app, generates repository indexes, and pre-bakes normalized icons.
+
+```sh
+cargo install --git https://github.com/notreallyuri/nomanga nomanga-cli
+# or, inside this repository
+cargo run -p nomanga-cli -- <args>
+```
+
+Prebuilt binaries ship alongside each desktop [release](https://github.com/notreallyuri/nomanga/releases) (`nomanga-cli-linux`, `nomanga-cli-macos`, `nomanga-cli-windows.exe`) so extension authors do not have to compile `wasmtime`.
+
+## Running a source
+
+`--wasm` selects the extension binary; `--source` selects one source inside it.
+
+```sh
+W=path/to/extension.wasm
+
+nomanga-cli --wasm $W info
+nomanga-cli --wasm $W --source <id> homepage
+nomanga-cli --wasm $W --source <id> filters
+nomanga-cli --wasm $W --source <id> search "spy family" [--page 2]
+nomanga-cli --wasm $W --source <id> section <section_id> [--page 2]
+nomanga-cli --wasm $W --source <id> manga <manga_id>
+nomanga-cli --wasm $W --source <id> chapters <manga_id>
+nomanga-cli --wasm $W --source <id> pages <manga_id> <chapter_id>
+```
+
+`info` requires no `--source` — it prints the extension ID, version, ABI version, every bundled source, and their union of declared hosts. Pass `--json` anywhere for compact machine-readable output.
+
+Two differences from the desktop runtime: the CLI uses a blocking `ureq` transport instead of `reqwest`, and it activates sources with an empty configuration (so optional settings use their defaults). Both paths enforce declared hosts on redirects and respect the same cookie-jar rules.
+
+## Building an index
+
+```sh
+nomanga-cli index --name "My pack" \
+  [--description "..."] [--website "https://..."] \
+  [--base-url "https://..."] \
+  [--out docs/index.min.json] [--json] \
+  [--html docs/index.html] \
+  docs/*.wasm
+```
+
+Reads metadata directly out of the `.wasm` binaries and rejects invalid/duplicate extension IDs, duplicate source IDs, and duplicate filenames.
+
+| Flag | Effect |
+|---|---|
+| `--out` | Write JSON to a file instead of stdout |
+| `--json` | Compact minified JSON (recommended for `index.min.json`) |
+| `--html` | Generate a self-contained HTML landing page with `nomanga://add-repo` support |
+| `--base-url` | Emit absolute download URLs instead of portable relative filenames |
+
+See [Publishing a repository](/docs/publishing).
+
+## Building an icon
+
+```sh
+nomanga-cli icon <url-or-file> --out icons/example.txt
+```
+
+Fetches (with a 30-second timeout) or reads an image from disk, normalizes it to a `64×64` PNG, and writes a `data:` URI with no trailing newline ready for `include_str!`. Accepting a local file covers favicons behind bot protection or hosted away from `/favicon.ico`.
