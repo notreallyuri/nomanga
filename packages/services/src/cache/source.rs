@@ -87,7 +87,7 @@ pub async fn get_filters(
     max_age: Duration,
 ) -> ServiceResult<Option<Vec<Filter>>> {
     match get(pool, source_id, KIND_FILTERS, source_version, max_age).await? {
-        Some(payload) => Ok(Some(serde_json::from_str(&payload)?)),
+        Some(payload) => Ok(serde_json::from_str::<Vec<Filter>>(&payload).ok()),
         None => Ok(None),
     }
 }
@@ -156,6 +156,20 @@ mod tests {
 
         assert!(
             get(&pool, "src", KIND_FILTERS, "1", default_ttl())
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn corrupt_filters_read_as_a_miss() {
+        let pool = open_in_memory().await.unwrap();
+
+        put(&pool, "src", KIND_FILTERS, "{not json", "1").await.unwrap();
+
+        assert!(
+            get_filters(&pool, "src", "1", default_ttl())
                 .await
                 .unwrap()
                 .is_none()

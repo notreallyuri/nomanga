@@ -38,15 +38,8 @@ pub fn load(path: &Path) -> ServiceResult<SyncState> {
 }
 
 pub fn save(path: &Path, state: &SyncState) -> ServiceResult<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-
     let json = serde_json::to_string_pretty(state)?;
-    let tmp = path.with_extension("json.tmp");
-
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path)?;
+    crate::atomic::write(path, json.as_bytes())?;
 
     Ok(())
 }

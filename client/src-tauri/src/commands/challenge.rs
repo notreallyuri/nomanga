@@ -4,19 +4,13 @@ use crate::{
 };
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
+pub use nomanga_dto::challenge::ChallengeOutcome;
 
 const LABEL: &str = "cf-challenge";
 const POLL: Duration = Duration::from_millis(400);
 const TIMEOUT: Duration = Duration::from_secs(180);
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-pub struct ChallengeOutcome {
-    pub solved: bool,
-    pub seen: Vec<String>,
-    pub reads: u32,
-    pub error: Option<String>,
-    pub landed: String,
-}
+
 
 #[tauri::command]
 #[specta::specta]

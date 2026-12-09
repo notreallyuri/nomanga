@@ -1,10 +1,10 @@
 use nomanga_core::extension::repository::RepositoryIndex;
 use nomanga_services::extension::repository::{self, Repository};
-use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::error::{CommandError, CommandResult};
 use crate::AppState;
+pub use nomanga_dto::extension::RepositoryCatalog;
 
 // A repository is an arbitrary URL the user pasted, so both fetches are bounded
 // rather than trusted: an index that streams forever, or a `.wasm` sized to
@@ -13,13 +13,7 @@ use crate::AppState;
 const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_WASM_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct RepositoryCatalog {
-    pub repository: Repository,
-    pub index: Option<RepositoryIndex>,
-    pub error: Option<String>,
-    pub unsupported: Vec<String>,
-}
+
 
 #[tauri::command]
 #[specta::specta]

@@ -1,33 +1,8 @@
 use crate::error::ServiceResult;
 use crate::now;
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReadProgress {
-    pub source_id: String,
-    pub manga_id: String,
-    pub last_chapter_id: String,
-    pub last_page: i32,
-    pub last_chapter_done: bool,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ContinueReadingItem {
-    pub source_id: String,
-    pub manga_id: String,
-    pub title: String,
-    pub cover_url: String,
-    pub last_chapter_id: String,
-    pub last_chapter_title: Option<String>,
-    pub last_page: i32,
-    pub last_chapter_done: bool,
-    pub updated_at: DateTime<Utc>,
-}
+pub use nomanga_dto::history::{ContinueReadingItem, ReadProgress};
+use sqlx::{Row, SqlitePool};
 
 pub async fn update_progress(
     pool: &SqlitePool,
@@ -173,46 +148,47 @@ pub async fn continue_reading(
     pool: &SqlitePool,
     limit: i64,
 ) -> ServiceResult<Vec<ContinueReadingItem>> {
-    let rows = sqlx::query!(
-        r#"SELECT rp.source_id, rp.manga_id, m.title, m.cover_url,
-                  rp.last_chapter_id, rp.last_page, rp.last_chapter_done,
-                  cc.title AS "last_chapter_title?: String",
-                  rp.updated_at AS "updated_at: DateTime<Utc>"
-           FROM read_progress rp
-           JOIN manga m
-             ON m.source_id = rp.source_id AND m.manga_id = rp.manga_id
-           LEFT JOIN cached_chapter cc
-             ON cc.source_id = rp.source_id
-            AND cc.manga_id = rp.manga_id
-            AND cc.chapter_id = rp.last_chapter_id
-           LEFT JOIN source_preference sp
-             ON sp.source_id = rp.source_id
-           WHERE COALESCE(sp.private, 0) = 0
-             AND NOT EXISTS (
-                 SELECT 1 FROM library_entry_category lec
-                   JOIN category c ON c.id = lec.category_id
-                  WHERE lec.source_id = rp.source_id
-                    AND lec.manga_id = rp.manga_id
-                    AND c.hidden = 1)
-           ORDER BY rp.updated_at DESC
-           LIMIT ?"#,
-        limit
+    let rows = sqlx::query(
+        "SELECT rp.source_id, rp.manga_id, m.title, m.cover_url,
+                rp.last_chapter_id, rp.last_page, rp.last_chapter_done,
+                cc.title AS last_chapter_title,
+                rp.updated_at
+         FROM read_progress rp
+         JOIN manga m
+           ON m.source_id = rp.source_id AND m.manga_id = rp.manga_id
+         LEFT JOIN cached_chapter cc
+           ON cc.source_id = rp.source_id
+          AND cc.manga_id = rp.manga_id
+          AND cc.chapter_id = rp.last_chapter_id
+         LEFT JOIN source_preference sp
+           ON sp.source_id = rp.source_id
+         WHERE COALESCE(sp.private, 0) = 0
+           AND NOT EXISTS (
+               SELECT 1 FROM library_entry_category lec
+                 JOIN category c ON c.id = lec.category_id
+                WHERE lec.source_id = rp.source_id
+                  AND lec.manga_id = rp.manga_id
+                  AND (c.hidden = 1 OR c.locked = 1))
+         ORDER BY rp.updated_at DESC
+         LIMIT ?",
     )
+    .bind(limit)
     .fetch_all(pool)
     .await?;
 
-    Ok(rows
-        .into_iter()
-        .map(|r| ContinueReadingItem {
-            source_id: r.source_id,
-            manga_id: r.manga_id,
-            title: r.title,
-            cover_url: r.cover_url,
-            last_chapter_id: r.last_chapter_id,
-            last_chapter_title: r.last_chapter_title,
-            last_page: r.last_page as i32,
-            last_chapter_done: r.last_chapter_done != 0,
-            updated_at: r.updated_at,
+    rows.into_iter()
+        .map(|r| -> ServiceResult<ContinueReadingItem> {
+            Ok(ContinueReadingItem {
+                source_id: r.try_get("source_id")?,
+                manga_id: r.try_get("manga_id")?,
+                title: r.try_get("title")?,
+                cover_url: r.try_get("cover_url")?,
+                last_chapter_id: r.try_get("last_chapter_id")?,
+                last_chapter_title: r.try_get::<Option<String>, _>("last_chapter_title")?,
+                last_page: r.try_get::<i64, _>("last_page")? as i32,
+                last_chapter_done: r.try_get::<i64, _>("last_chapter_done")? != 0,
+                updated_at: r.try_get::<DateTime<Utc>, _>("updated_at")?,
+            })
         })
-        .collect())
+        .collect()
 }

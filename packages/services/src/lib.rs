@@ -1,10 +1,10 @@
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 
+mod atomic;
 pub mod backup;
 pub mod cache;
-pub mod debug;
 pub mod db;
+pub mod debug;
 pub mod downloads;
 pub mod error;
 pub mod extension;
@@ -18,16 +18,4 @@ pub(crate) fn now() -> DateTime<Utc> {
     Utc::now()
 }
 
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StartupWarning {
-    pub kind: WarningKind,
-    pub message: String,
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum WarningKind {
-    SettingsCorrupt,
-    ExtensionFailed,
-}
+pub use nomanga_dto::startup::{StartupWarning, WarningKind};

@@ -53,7 +53,7 @@ pub fn render(index: &RepositoryIndex) -> String {
     <summary>Declared hosts ({host_count})</summary>
     <ul class="hosts">{hosts}</ul>
   </details>
-  <a class="download" href="{download}" download>Download {download}</a>
+  {download}
 </section>
 "#,
             name = esc(&extension.info.name),
@@ -68,7 +68,16 @@ pub fn render(index: &RepositoryIndex) -> String {
                 .collect::<std::collections::BTreeSet<_>>()
                 .len(),
             hosts = hosts,
-            download = esc(&extension.download_url),
+            download = match safe_href(&extension.download_url, true) {
+                Some(href) => format!(
+                    r#"<a class="download" href="{0}" download>Download {0}</a>"#,
+                    esc(href)
+                ),
+                None => format!(
+                    r#"<span class="download"><code>{}</code></span>"#,
+                    esc(&extension.download_url)
+                ),
+            },
         ));
     }
 
@@ -81,7 +90,13 @@ pub fn render(index: &RepositoryIndex) -> String {
     let website = index
         .website
         .as_deref()
-        .map(|w| format!("<a class=\"repo\" href=\"{0}\">{0}</a>", esc(w)))
+        .map(|w| match safe_href(w, false) {
+            Some(href) => format!(
+                r#"<a class="repo" href="{0}" rel="noopener noreferrer">{0}</a>"#,
+                esc(href)
+            ),
+            None => format!(r#"<span class="repo">{}</span>"#, esc(w)),
+        })
         .unwrap_or_default();
 
     format!(
@@ -224,6 +239,32 @@ fn esc(raw: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// What may go in an `href`. Escaping keeps a value inside its attribute but
+/// not out of a `javascript:` or `data:` scheme, so links are held to http(s)
+/// -- or, where `allow_relative`, to a path with no scheme of its own.
+fn safe_href(raw: &str, allow_relative: bool) -> Option<&str> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.chars().any(|c| c.is_control()) {
+        return None;
+    }
+
+    let has_prefix = |prefix: &str| {
+        raw.get(..prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+    };
+    if has_prefix("http://") || has_prefix("https://") {
+        return url::Url::parse(raw).is_ok().then_some(raw);
+    }
+
+    // A colon before the first `/`, `?` or `#` makes the whole thing a scheme.
+    // A backslash is read as a slash by browsers, so `\\host` is `//host`.
+    let head = raw.split(['/', '?', '#']).next().unwrap_or(raw);
+    let relative = !raw.starts_with("//") && !raw.contains('\\') && !head.contains(':');
+
+    (allow_relative && relative).then_some(raw)
 }
 
 #[cfg(test)]
@@ -275,6 +316,54 @@ mod tests {
         assert!(page.contains("nomanga://add-repo?url="));
         assert!(page.contains("test.wasm"));
         assert!(page.contains("class=\"nsfw\""));
+    }
+
+    #[test]
+    fn script_schemes_never_become_links() {
+        for hostile in [
+            "javascript:alert(1)",
+            " JavaScript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:x",
+            "java\tscript:alert(1)",
+            "//evil.example/x.wasm",
+        ] {
+            let mut index = index();
+            index.website = Some(hostile.into());
+            index.extensions[0].download_url = hostile.into();
+            let page = render(&index);
+
+            assert!(!page.contains("href=\"javascript"), "{hostile:?}");
+            assert!(!page.contains("href=\" JavaScript"), "{hostile:?}");
+            assert!(!page.contains("href=\"data:"), "{hostile:?}");
+            assert!(!page.contains("href=\"vbscript"), "{hostile:?}");
+            assert!(!page.contains("href=\"//evil"), "{hostile:?}");
+            assert!(page.contains("<span class=\"repo\">"), "{hostile:?}");
+            assert!(page.contains("<span class=\"download\">"), "{hostile:?}");
+        }
+    }
+
+    #[test]
+    fn ordinary_links_survive() {
+        let mut index = index();
+        index.website = Some("https://example.org/repo".into());
+        index.extensions[0].download_url = "HTTPS://example.org/releases/test.wasm".into();
+        let page = render(&index);
+
+        assert!(page.contains(
+            r#"<a class="repo" href="https://example.org/repo" rel="noopener noreferrer">"#
+        ));
+        assert!(page.contains(r#"href="HTTPS://example.org/releases/test.wasm" download"#));
+
+        assert_eq!(safe_href("test.wasm", true), Some("test.wasm"));
+        assert_eq!(safe_href("dir/a:b.wasm", true), Some("dir/a:b.wasm"));
+        assert_eq!(safe_href("test.wasm", false), None);
+        assert_eq!(safe_href("", true), None);
+    }
+
+    #[test]
+    fn escapes_single_quotes() {
+        assert_eq!(esc("it's"), "it&#39;s");
     }
 
     #[test]

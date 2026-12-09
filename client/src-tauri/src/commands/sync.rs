@@ -69,8 +69,8 @@ pub async fn sync_pull(state: State<'_, AppState>) -> CommandResult<ImportReport
     sync::save(&state.sync_path, &sync_state)?;
     *state.sync.write()? = sync_state;
 
-    settings::save(&state.settings_path, &snapshot.settings)?;
-    *state.settings.write()? = snapshot.settings;
+    let saved = settings::save(&state.settings_path, &snapshot.settings)?;
+    *state.settings.write()? = saved;
 
     Ok(report)
 }

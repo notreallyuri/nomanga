@@ -1,5 +1,5 @@
 use crate::error::ServiceResult;
-use serde::{Deserialize, Serialize};
+pub use nomanga_dto::debug::{TableCount, TablePage};
 use sqlx::{AssertSqlSafe, Column, Row, SqlitePool, TypeInfo, ValueRef};
 
 pub const TABLES: &[&str] = &[
@@ -22,24 +22,6 @@ pub const TABLES: &[&str] = &[
 ];
 
 pub const PAGE_SIZE: u32 = 50;
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TableCount {
-    pub name: String,
-    pub rows: f64,
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TablePage {
-    pub name: String,
-    pub columns: Vec<String>,
-    pub rows: Vec<Vec<Option<String>>>,
-    pub total: f64,
-    pub page: u32,
-    pub page_size: u32,
-}
 
 pub fn is_known_table(name: &str) -> bool {
     TABLES.contains(&name)
@@ -83,14 +65,14 @@ pub async fn table_page(pool: &SqlitePool, name: &str, page: u32) -> ServiceResu
         .fetch_one(pool)
         .await?;
 
-    let offset = page * PAGE_SIZE;
+    let offset = i64::from(page) * i64::from(PAGE_SIZE);
     let fetched = sqlx::query(AssertSqlSafe(format!(
         "SELECT * FROM {table} LIMIT ? OFFSET ?"
     )))
-        .bind(PAGE_SIZE)
-        .bind(offset)
-        .fetch_all(pool)
-        .await?;
+    .bind(PAGE_SIZE)
+    .bind(offset)
+    .fetch_all(pool)
+    .await?;
 
     let columns = fetched
         .first()
@@ -213,5 +195,13 @@ mod tests {
 
         assert!(row.contains(&Some("7".to_owned())), "{row:?}");
         assert!(row.contains(&None), "last_checked_at is null: {row:?}");
+    }
+
+    #[tokio::test]
+    async fn a_page_past_the_end_is_empty_rather_than_overflowing() {
+        let pool = open_in_memory().await.unwrap();
+
+        let page = table_page(&pool, "manga", u32::MAX).await.unwrap();
+        assert!(page.rows.is_empty());
     }
 }

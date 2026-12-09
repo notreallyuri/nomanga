@@ -128,6 +128,7 @@ export type AppearanceSettings = {
 	card_size?: CardSize,
 	library_layout?: LibraryLayout,
 	show_unread_badge?: boolean,
+	radius?: number | null,
 };
 
 export type BrowseSettings = {
@@ -503,12 +504,29 @@ export type ReaderSettings = {
 
 export type ReadingDirection = "LeftToRight" | "RightToLeft";
 
+/**
+ *  One entry a refresh run could not check, and what the source said. Carries
+ *  the source id rather than its name: the frontend already holds the source
+ *  list, and a name copied in here would go stale against it.
+ */
+export type RefreshFailure = {
+	source_id: string,
+	manga_id: string,
+	title: string,
+	error: string,
+};
+
 export type RefreshScope = { type: "All" } | { type: "Category"; id: string } | { type: "Entries"; entries: EntryRef[] };
 
 export type RefreshSummary = {
 	checked: number,
 	new_chapters: number,
 	cancelled: boolean,
+	/**
+	 *  Entries the run could not check. Defaulted so an older client reading a
+	 *  newer summary still parses.
+	 */
+	failed?: RefreshFailure[],
 };
 
 export type Repository = {

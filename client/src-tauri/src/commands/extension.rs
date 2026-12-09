@@ -1,30 +1,16 @@
-use nomanga_core::extension::source::SourceInfo;
-use nomanga_core::extension::{config::Setting, info::ExtensionInfo};
 use nomanga_services::cache::source as source_cache;
 use nomanga_services::source::config;
 use nomanga_services::source::preference::{self, SourcePreference};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tauri::State;
 
 use crate::{error::CommandResult, AppState};
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct InstalledExtension {
-    pub info: ExtensionInfo,
-    pub sources: Vec<SourceInfo>,
-}
+pub use nomanga_dto::extension::{InstalledExtension, SourceSettings, SourceWithPreference};
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct SourceSettings {
-    pub schema: Vec<Setting>,
-    pub values: HashMap<String, String>,
-}
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct SourceWithPreference {
-    pub info: SourceInfo,
-    pub preference: SourcePreference,
-}
+
+
+
 
 #[tauri::command]
 #[specta::specta]

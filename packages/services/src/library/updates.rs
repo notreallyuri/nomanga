@@ -1,41 +1,17 @@
 use crate::error::ServiceResult;
-use crate::library::entries::EntryRef;
 use crate::now;
 use chrono::{DateTime, Duration, Utc};
 use nomanga_core::data::chapter::Chapter;
-use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+pub use nomanga_dto::library::{LibraryUpdate, RefreshScope};
+use sqlx::{Row, SqlitePool};
 use std::collections::HashSet;
 
 const THROTTLE_HOURS: i64 = 6;
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum RefreshScope {
-    All,
-    Category { id: String },
-    Entries { entries: Vec<EntryRef> },
-}
 
 pub struct RefreshTarget {
     pub source_id: String,
     pub manga_id: String,
     pub title: String,
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LibraryUpdate {
-    pub source_id: String,
-    pub manga_id: String,
-    pub title: String,
-    pub cover_url: String,
-    pub new_count: i32,
-    pub latest_chapter_id: String,
-    pub latest_chapter_title: String,
-    pub latest_number: f64,
-    pub found_at: DateTime<Utc>,
 }
 
 pub async fn sync_chapters(
@@ -44,82 +20,75 @@ pub async fn sync_chapters(
     manga_id: &str,
     chapters: &[Chapter],
 ) -> ServiceResult<u32> {
-    let added_at = sqlx::query_scalar!(
-        r#"SELECT added_at AS "added_at: DateTime<Utc>"
-             FROM library_entry WHERE source_id = ? AND manga_id = ?"#,
-        source_id,
-        manga_id
+    let mut tx = pool.begin().await?;
+
+    let added_at = sqlx::query_scalar::<_, DateTime<Utc>>(
+        "SELECT added_at FROM library_entry WHERE source_id = ? AND manga_id = ?",
     )
-    .fetch_optional(pool)
+    .bind(source_id)
+    .bind(manga_id)
+    .fetch_optional(&mut *tx)
     .await?;
 
     let Some(added_at) = added_at else {
         return Ok(0);
     };
 
-    let existing: Vec<String> = sqlx::query_scalar!(
+    let existing: Vec<String> = sqlx::query_scalar::<_, String>(
         "SELECT chapter_id FROM cached_chapter WHERE source_id = ? AND manga_id = ?",
-        source_id,
-        manga_id
     )
-    .fetch_all(pool)
+    .bind(source_id)
+    .bind(manga_id)
+    .fetch_all(&mut *tx)
     .await?;
+
+    if chapters.is_empty() && !existing.is_empty() {
+        return Ok(0);
+    }
 
     let seeding = existing.is_empty();
     let existing_set: HashSet<&str> = existing.iter().map(String::as_str).collect();
     let fetched_set: HashSet<&str> = chapters.iter().map(|c| c.id.as_str()).collect();
+    let mut seen: HashSet<&str> = HashSet::with_capacity(fetched_set.len());
 
     let now = now();
+    let first_seen = if seeding { added_at } else { now };
     let mut new_count = 0u32;
-    let mut tx = pool.begin().await?;
 
     for chapter in chapters {
-        let number = chapter.number as f64;
-        let volume = chapter.volume.map(|v| v as f64);
-
-        if existing_set.contains(chapter.id.as_str()) {
-            sqlx::query!(
-                "UPDATE cached_chapter
-                    SET number = ?, title = ?, volume = ?, language = ?,
-                        upload_date = ?, url = ?
-                  WHERE source_id = ? AND manga_id = ? AND chapter_id = ?",
-                number,
-                chapter.title,
-                volume,
-                chapter.language,
-                chapter.upload_date,
-                chapter.url,
-                source_id,
-                manga_id,
-                chapter.id
-            )
-            .execute(&mut *tx)
-            .await?;
-        } else {
-            let first_seen = if seeding { added_at } else { now };
-            if !seeding {
-                new_count += 1;
-            }
-
-            sqlx::query!(
-                "INSERT INTO cached_chapter
-                    (source_id, manga_id, chapter_id, number, title, volume,
-                     language, upload_date, url, first_seen_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                source_id,
-                manga_id,
-                chapter.id,
-                number,
-                chapter.title,
-                volume,
-                chapter.language,
-                chapter.upload_date,
-                chapter.url,
-                first_seen
-            )
-            .execute(&mut *tx)
-            .await?;
+        if !seen.insert(chapter.id.as_str()) {
+            continue;
         }
+
+        if !seeding && !existing_set.contains(chapter.id.as_str()) {
+            new_count += 1;
+        }
+
+        sqlx::query(
+            "INSERT INTO cached_chapter
+                (source_id, manga_id, chapter_id, number, title, volume,
+                 language, upload_date, url, first_seen_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (source_id, manga_id, chapter_id) DO UPDATE SET
+                 number = excluded.number,
+                 title = excluded.title,
+                 volume = excluded.volume,
+                 language = excluded.language,
+                 upload_date = excluded.upload_date,
+                 url = excluded.url",
+        )
+        .bind(source_id)
+        .bind(manga_id)
+        .bind(&chapter.id)
+        .bind(chapter.number as f64)
+        .bind(&chapter.title)
+        .bind(chapter.volume.map(|v| v as f64))
+        .bind(&chapter.language)
+        .bind(&chapter.upload_date)
+        .bind(&chapter.url)
+        .bind(first_seen)
+        .execute(&mut *tx)
+        .await?;
     }
 
     for existing_id in &existing {
@@ -136,8 +105,8 @@ pub async fn sync_chapters(
         }
     }
 
-    let total = chapters.len() as i32;
-    sqlx::query!(
+    let total = fetched_set.len() as i32;
+    let updated = sqlx::query!(
         "UPDATE library_entry SET cached_total_chapters = ?
           WHERE source_id = ? AND manga_id = ?",
         total,
@@ -146,6 +115,10 @@ pub async fn sync_chapters(
     )
     .execute(&mut *tx)
     .await?;
+
+    if updated.rows_affected() == 0 {
+        return Ok(0);
+    }
 
     tx.commit().await?;
 
@@ -191,18 +164,17 @@ pub async fn entries_to_refresh(
 
     let mut targets = Vec::new();
     for (source_id, manga_id) in pairs {
-        let row = sqlx::query!(
-            r#"SELECT m.title,
-                      le.last_checked_at AS "last_checked_at: DateTime<Utc>",
-                      COALESCE(sp.enabled, 1) AS "enabled!: i64",
-                      COALESCE(sp.skip_updates, 0) AS "skip_updates!: i64"
-                 FROM library_entry le
-                 JOIN manga m ON m.source_id = le.source_id AND m.manga_id = le.manga_id
-                 LEFT JOIN source_preference sp ON sp.source_id = le.source_id
-                WHERE le.source_id = ? AND le.manga_id = ?"#,
-            source_id,
-            manga_id
+        let row = sqlx::query(
+            "SELECT m.title, le.last_checked_at,
+                    COALESCE(sp.enabled, 0) AS enabled,
+                    COALESCE(sp.skip_updates, 0) AS skip_updates
+               FROM library_entry le
+               JOIN manga m ON m.source_id = le.source_id AND m.manga_id = le.manga_id
+               LEFT JOIN source_preference sp ON sp.source_id = le.source_id
+              WHERE le.source_id = ? AND le.manga_id = ?",
         )
+        .bind(&source_id)
+        .bind(&manga_id)
         .fetch_optional(pool)
         .await?;
 
@@ -210,7 +182,9 @@ pub async fn entries_to_refresh(
             continue;
         };
 
-        if row.enabled == 0 || row.skip_updates != 0 {
+        let enabled: i64 = row.try_get("enabled")?;
+        let skip_updates: i64 = row.try_get("skip_updates")?;
+        if enabled == 0 || skip_updates != 0 {
             continue;
         }
 
@@ -218,8 +192,9 @@ pub async fn entries_to_refresh(
             continue;
         }
 
+        let last_checked_at: Option<DateTime<Utc>> = row.try_get("last_checked_at")?;
         if !force
-            && let Some(last) = row.last_checked_at
+            && let Some(last) = last_checked_at
             && last > cutoff
         {
             continue;
@@ -228,7 +203,7 @@ pub async fn entries_to_refresh(
         targets.push(RefreshTarget {
             source_id,
             manga_id,
-            title: row.title,
+            title: row.try_get("title")?,
         });
     }
 
@@ -245,19 +220,25 @@ async fn muted_by_category(
         return Ok(false);
     }
 
-    let row = sqlx::query!(
-        r#"SELECT COUNT(*) AS "total!: i64",
-                  COALESCE(SUM(c.skip_updates), 0) AS "muted!: i64"
-             FROM library_entry_category lec
-             JOIN category c ON c.id = lec.category_id
-            WHERE lec.source_id = ? AND lec.manga_id = ?"#,
-        source_id,
-        manga_id
+    let row = sqlx::query(
+        "SELECT COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN c.skip_updates != 0 THEN 1 ELSE 0 END), 0) AS muted,
+                COALESCE(SUM(CASE WHEN c.hidden != 0 OR c.locked != 0 THEN 1 ELSE 0 END), 0)
+                    AS private
+           FROM library_entry_category lec
+           JOIN category c ON c.id = lec.category_id
+          WHERE lec.source_id = ? AND lec.manga_id = ?",
     )
+    .bind(source_id)
+    .bind(manga_id)
     .fetch_one(pool)
     .await?;
 
-    Ok(row.total > 0 && row.muted == row.total)
+    let total: i64 = row.try_get("total")?;
+    let muted: i64 = row.try_get("muted")?;
+    let private: i64 = row.try_get("private")?;
+
+    Ok(private > 0 || (total > 0 && muted == total))
 }
 
 async fn resolve_scope(

@@ -1,61 +1,39 @@
 use crate::error::{ServiceError, ServiceResult};
 use crate::library::entries::EntryRef;
-use serde::{Deserialize, Serialize};
+pub use nomanga_dto::library::{Category, CategoryCount, CategoryOptions, CategorySort};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
 
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CategorySort {
-    Added,
-    Title,
-    Unread,
-}
-
-impl CategorySort {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Added => "added",
-            Self::Title => "title",
-            Self::Unread => "unread",
-        }
-    }
-
-    fn from_db(value: &str) -> Self {
-        match value {
-            "title" => Self::Title,
-            "unread" => Self::Unread,
-            _ => Self::Added,
-        }
+fn sort_as_str(sort: CategorySort) -> &'static str {
+    match sort {
+        CategorySort::Added => "added",
+        CategorySort::Title => "title",
+        CategorySort::Unread => "unread",
     }
 }
 
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Category {
-    pub id: String,
-    pub name: String,
-    pub sort_order: i32,
-    pub hidden: bool,
-    pub locked: bool,
-    pub is_default: bool,
-    pub skip_updates: bool,
-    pub sort_mode: CategorySort,
-    pub color: Option<String>,
-    pub icon: Option<String>,
+fn sort_from_db(value: &str) -> CategorySort {
+    match value {
+        "title" => CategorySort::Title,
+        "unread" => CategorySort::Unread,
+        _ => CategorySort::Added,
+    }
 }
 
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CategoryOptions {
-    pub hidden: bool,
-    pub locked: bool,
-    pub is_default: bool,
-    pub skip_updates: bool,
-    pub sort_mode: CategorySort,
-    pub color: Option<String>,
-    pub icon: Option<String>,
+pub(crate) fn sanitize_color(color: Option<&str>) -> Option<String> {
+    let color = color?.trim();
+    if color.is_empty() {
+        return None;
+    }
+
+    let valid = match color.strip_prefix('#') {
+        Some(hex) => {
+            matches!(hex.len(), 3 | 4 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit())
+        }
+        None => color.len() <= 24 && color.chars().all(|c| c.is_ascii_alphabetic()),
+    };
+
+    valid.then(|| color.to_owned())
 }
 
 pub async fn create_category(pool: &SqlitePool, name: &str) -> ServiceResult<Category> {
@@ -98,6 +76,17 @@ pub async fn update_category_options(
 ) -> ServiceResult<()> {
     let mut tx = pool.begin().await?;
 
+    if options.locked {
+        let lock_set =
+            sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM library_lock WHERE id = 1)")
+                .fetch_one(&mut *tx)
+                .await?
+                == 1;
+        if !lock_set {
+            return Err(ServiceError::LibraryLockNotSet);
+        }
+    }
+
     if options.is_default {
         sqlx::query!(
             "UPDATE category SET is_default = 0 WHERE id != ?",
@@ -107,7 +96,8 @@ pub async fn update_category_options(
         .await?;
     }
 
-    let sort_mode = options.sort_mode.as_str();
+    let sort_mode = sort_as_str(options.sort_mode);
+    let color = sanitize_color(options.color.as_deref());
 
     let result = sqlx::query!(
         "UPDATE category
@@ -119,7 +109,7 @@ pub async fn update_category_options(
         options.is_default,
         options.skip_updates,
         sort_mode,
-        options.color,
+        color,
         options.icon,
         category_id
     )
@@ -209,7 +199,7 @@ pub async fn list_categories(pool: &SqlitePool) -> ServiceResult<Vec<Category>> 
             locked: r.locked,
             is_default: r.is_default,
             skip_updates: r.skip_updates,
-            sort_mode: CategorySort::from_db(&r.sort_mode),
+            sort_mode: sort_from_db(&r.sort_mode),
             color: r.color,
             icon: r.icon,
         })
@@ -270,13 +260,6 @@ pub async fn categories_for_entry(
     .await?;
 
     Ok(ids)
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CategoryCount {
-    pub category_id: String,
-    pub count: i32,
 }
 
 pub async fn category_counts_for_entries(

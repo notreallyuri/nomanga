@@ -2,6 +2,17 @@ use super::{Backup, ImportMode, ImportReport};
 use crate::error::ServiceResult;
 use sqlx::SqlitePool;
 
+fn flag(value: i64) -> i64 {
+    i64::from(value != 0)
+}
+
+fn json_array(raw: &str) -> &str {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Array(_)) => raw,
+        _ => "[]",
+    }
+}
+
 pub async fn import(
     pool: &SqlitePool,
     backup: &Backup,
@@ -35,9 +46,21 @@ pub async fn import(
         sqlx::query!("DELETE FROM extension_repository")
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM cached_chapter")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM source_cache")
+            .execute(&mut *tx)
+            .await?;
     }
 
-    let has_local_default = sqlx::query_scalar!(
+    let lock_configured =
+        sqlx::query_scalar::<_, i64>("SELECT EXISTS (SELECT 1 FROM library_lock)")
+            .fetch_one(&mut *tx)
+            .await?
+            == 1;
+
+    let mut has_local_default = sqlx::query_scalar!(
         "SELECT EXISTS (SELECT 1 FROM category WHERE is_default = 1)"
     )
     .fetch_one(&mut *tx)
@@ -60,32 +83,60 @@ pub async fn import(
             continue;
         }
 
-        // Only one row may carry is_default; a local default always wins.
-        let is_default = if has_local_default { 0 } else { category.is_default };
+        let is_default = if has_local_default {
+            0
+        } else {
+            flag(category.is_default)
+        };
+        if is_default != 0 {
+            has_local_default = true;
+        }
+        let hidden = flag(category.hidden);
+        let locked = if lock_configured {
+            flag(category.locked)
+        } else {
+            0
+        };
+        let skip_updates = flag(category.skip_updates);
+        let color = crate::library::categories::sanitize_color(category.color.as_deref());
+
+        let id_taken: i64 =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM category WHERE id = ?)")
+                .bind(&category.id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let target_id = if id_taken != 0 {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            category.id.clone()
+        };
 
         sqlx::query!(
             "INSERT INTO category (id, name, sort_order, hidden, locked, is_default,
                                    skip_updates, sort_mode, color, icon)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            category.id,
+            target_id,
             category.name,
             category.sort_order,
-            category.hidden,
-            category.locked,
+            hidden,
+            locked,
             is_default,
-            category.skip_updates,
+            skip_updates,
             category.sort_mode,
-            category.color,
+            color,
             category.icon
         )
         .execute(&mut *tx)
         .await?;
 
-        category_ids.insert(category.id.clone(), category.id.clone());
+        category_ids.insert(category.id.clone(), target_id);
         categories_added += 1;
     }
 
     for row in &backup.manga {
+        let authors = json_array(&row.authors);
+        let artists = json_array(&row.artists);
+        let tags = json_array(&row.tags);
         sqlx::query!(
             "INSERT INTO manga (source_id, manga_id, title, cover_url, description,
                                 authors, artists, tags, status, cached_at)
@@ -104,9 +155,9 @@ pub async fn import(
             row.title,
             row.cover_url,
             row.description,
-            row.authors,
-            row.artists,
-            row.tags,
+            authors,
+            artists,
+            tags,
             row.status,
             row.cached_at
         )
@@ -116,7 +167,7 @@ pub async fn import(
 
     let mut entries = 0_u32;
     for row in &backup.library {
-        sqlx::query!(
+        let res = sqlx::query!(
             "INSERT INTO library_entry (source_id, manga_id, added_at,
                                         cached_total_chapters, last_checked_at, updates_cleared_at)
              VALUES (?, ?, ?, ?, ?, ?)
@@ -133,7 +184,7 @@ pub async fn import(
         )
         .execute(&mut *tx)
         .await?;
-        entries += 1;
+        entries += res.rows_affected() as u32;
     }
 
     for row in &backup.entry_categories {
@@ -153,7 +204,7 @@ pub async fn import(
 
     let mut read_chapters = 0_u32;
     for row in &backup.read_chapters {
-        sqlx::query!(
+        let res = sqlx::query!(
             "INSERT OR IGNORE INTO read_chapter (source_id, manga_id, chapter_id, read_at)
              VALUES (?, ?, ?, ?)",
             row.source_id,
@@ -163,13 +214,14 @@ pub async fn import(
         )
         .execute(&mut *tx)
         .await?;
-        read_chapters += 1;
+        read_chapters += res.rows_affected() as u32;
     }
 
     let mut progress = 0_u32;
     for row in &backup.progress {
+        let last_chapter_done = flag(row.last_chapter_done);
         // A merge must not rewind a series the local device read further into.
-        sqlx::query!(
+        let res = sqlx::query!(
             "INSERT INTO read_progress (source_id, manga_id, last_chapter_id, last_page,
                                         last_chapter_done, updated_at)
              VALUES (?, ?, ?, ?, ?, ?)
@@ -183,15 +235,24 @@ pub async fn import(
             row.manga_id,
             row.last_chapter_id,
             row.last_page,
-            row.last_chapter_done,
+            last_chapter_done,
             row.updated_at
         )
         .execute(&mut *tx)
         .await?;
-        progress += 1;
+        progress += res.rows_affected() as u32;
     }
 
     for row in &backup.source_preferences {
+        let default_category_id = row
+            .default_category_id
+            .as_ref()
+            .and_then(|id| category_ids.get(id).cloned());
+        let enabled = flag(row.enabled);
+        let private = flag(row.private);
+        let blur_covers = flag(row.blur_covers);
+        let skip_updates = flag(row.skip_updates);
+        let hide_from_search = flag(row.hide_from_search);
         sqlx::query!(
             "INSERT INTO source_preference (source_id, enabled, private, blur_covers,
                                             skip_updates, hide_from_search, default_category_id)
@@ -204,12 +265,12 @@ pub async fn import(
                  hide_from_search = excluded.hide_from_search,
                  default_category_id = excluded.default_category_id",
             row.source_id,
-            row.enabled,
-            row.private,
-            row.blur_covers,
-            row.skip_updates,
-            row.hide_from_search,
-            row.default_category_id
+            enabled,
+            private,
+            blur_covers,
+            skip_updates,
+            hide_from_search,
+            default_category_id
         )
         .execute(&mut *tx)
         .await?;

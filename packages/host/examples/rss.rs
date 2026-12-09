@@ -39,7 +39,9 @@ fn trim() {
 }
 
 fn main() {
-    let wasm = std::env::args().nth(1).expect("usage: rss <extension.wasm>");
+    let wasm = std::env::args()
+        .nth(1)
+        .expect("usage: rss <extension.wasm>");
     let calls: usize = std::env::args()
         .nth(2)
         .and_then(|v| v.parse().ok())
@@ -82,7 +84,8 @@ fn main() {
         "\npeak {peak} KB (+{}), settled {end} KB (+{}) -- {}% of the session's growth returned",
         peak as i64 - base as i64,
         end as i64 - base as i64,
-        (100.0 * (peak - end) as f64 / (peak - base).max(1) as f64).round() as i64
+        (100.0 * (peak as i64 - end as i64) as f64 / (peak as i64 - base as i64).max(1) as f64)
+            .round() as i64
     );
 
     std::fs::remove_dir_all(&dir).ok();

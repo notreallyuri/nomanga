@@ -1,18 +1,9 @@
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use crate::error::ServiceResult;
 use crate::now;
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Repository {
-    pub url: String,
-    pub name: String,
-    pub added_at: DateTime<Utc>,
-    pub last_fetched_at: Option<DateTime<Utc>>,
-}
+pub use nomanga_dto::extension::Repository;
 
 pub async fn list(pool: &SqlitePool) -> ServiceResult<Vec<Repository>> {
     let rows = sqlx::query_as!(

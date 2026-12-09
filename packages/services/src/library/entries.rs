@@ -3,68 +3,19 @@ use crate::error::{ServiceError, ServiceResult};
 use crate::now;
 use chrono::{DateTime, Utc};
 use nomanga_core::data::manga::{Manga, MangaSimple};
-use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+pub use nomanga_dto::library::{
+    CategoryFilter, EntryRef, LibraryItem, LibrarySearch, LibrarySearchField,
+};
+use sqlx::{Row, SqlitePool};
 
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LibraryItem {
-    pub source_id: String,
-    pub manga_id: String,
-    pub title: String,
-    pub cover_url: String,
-    pub added_at: DateTime<Utc>,
-    pub cached_total_chapters: i32,
-    pub read_chapters: i32,
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EntryRef {
-    pub source_id: String,
-    pub manga_id: String,
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(tag = "type")]
-pub enum CategoryFilter {
-    #[default]
-    All,
-    Uncategorized,
-    Category {
-        id: String,
-    },
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LibrarySearchField {
-    Title,
-    Author,
-    Artist,
-    Tag,
-    Description,
-}
-
-impl LibrarySearchField {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Title => "title",
-            Self::Author => "author",
-            Self::Artist => "artist",
-            Self::Tag => "tag",
-            Self::Description => "description",
-        }
+fn search_field_as_str(field: LibrarySearchField) -> &'static str {
+    match field {
+        LibrarySearchField::Title => "title",
+        LibrarySearchField::Author => "author",
+        LibrarySearchField::Artist => "artist",
+        LibrarySearchField::Tag => "tag",
+        LibrarySearchField::Description => "description",
     }
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LibrarySearch {
-    pub field: LibrarySearchField,
-    pub query: String,
 }
 
 fn escape_like(query: &str) -> String {
@@ -79,13 +30,13 @@ async fn insert_entry<'e, E>(
     source_id: &str,
     manga_id: &str,
     total_chapters: Option<i32>,
-) -> ServiceResult<()>
+) -> ServiceResult<bool>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let added_at = now();
 
-    sqlx::query!(
+    let result = sqlx::query!(
         "INSERT INTO library_entry (source_id, manga_id, added_at, cached_total_chapters)
          VALUES (?, ?, ?, COALESCE(?, 0))
          ON CONFLICT (source_id, manga_id) DO NOTHING",
@@ -97,7 +48,7 @@ where
     .execute(executor)
     .await?;
 
-    Ok(())
+    Ok(result.rows_affected() > 0)
 }
 
 async fn assign_default_category<'e, E>(
@@ -136,8 +87,9 @@ pub async fn add_listing_to_library(
 ) -> ServiceResult<()> {
     let mut tx = pool.begin().await?;
     upsert_manga_listing(&mut *tx, source_id, item).await?;
-    insert_entry(&mut *tx, source_id, &item.id, None).await?;
-    assign_default_category(&mut *tx, source_id, &item.id).await?;
+    if insert_entry(&mut *tx, source_id, &item.id, None).await? {
+        assign_default_category(&mut *tx, source_id, &item.id).await?;
+    }
     tx.commit().await?;
 
     Ok(())
@@ -151,8 +103,9 @@ pub async fn add_manga_to_library(
 ) -> ServiceResult<()> {
     let mut tx = pool.begin().await?;
     upsert_manga(&mut *tx, source_id, manga).await?;
-    insert_entry(&mut *tx, source_id, &manga.id, total_chapters).await?;
-    assign_default_category(&mut *tx, source_id, &manga.id).await?;
+    if insert_entry(&mut *tx, source_id, &manga.id, total_chapters).await? {
+        assign_default_category(&mut *tx, source_id, &manga.id).await?;
+    }
     tx.commit().await?;
 
     Ok(())
@@ -164,12 +117,14 @@ pub async fn add_to_library(
     manga_id: &str,
     total_chapters: Option<i32>,
 ) -> ServiceResult<()> {
+    let mut tx = pool.begin().await?;
+
     let cached = sqlx::query_scalar!(
         "select manga_id from manga where source_id = ? and manga_id = ?",
         source_id,
         manga_id
     )
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
 
     if cached.is_none() {
@@ -179,9 +134,9 @@ pub async fn add_to_library(
         });
     }
 
-    let mut tx = pool.begin().await?;
-    insert_entry(&mut *tx, source_id, manga_id, total_chapters).await?;
-    assign_default_category(&mut *tx, source_id, manga_id).await?;
+    if insert_entry(&mut *tx, source_id, manga_id, total_chapters).await? {
+        assign_default_category(&mut *tx, source_id, manga_id).await?;
+    }
     tx.commit().await?;
 
     Ok(())
@@ -192,13 +147,23 @@ pub async fn remove_from_library(
     source_id: &str,
     manga_id: &str,
 ) -> ServiceResult<()> {
+    let mut tx = pool.begin().await?;
+
     sqlx::query!(
         "DELETE FROM library_entry WHERE source_id = ? AND manga_id = ?",
         source_id,
         manga_id
     )
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+
+    sqlx::query("DELETE FROM cached_chapter WHERE source_id = ? AND manga_id = ?")
+        .bind(source_id)
+        .bind(manga_id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
 
     Ok(())
 }
@@ -234,20 +199,18 @@ pub async fn list_library(
     // listing keeps its original plan.
     let (field, pattern) = match search.filter(|s| !s.query.trim().is_empty()) {
         Some(s) => (
-            s.field.as_str(),
+            search_field_as_str(s.field),
             format!("%{}%", escape_like(s.query.trim())),
         ),
         None => ("", String::new()),
     };
 
-    let mut rows = sqlx::query_as!(
-        LibraryItem,
+    let mut rows = sqlx::query(
         r#"SELECT le.source_id, le.manga_id, m.title, m.cover_url,
-                  le.added_at AS "added_at: DateTime<Utc>",
-                  le.cached_total_chapters AS "cached_total_chapters: i32",
+                  le.added_at, le.cached_total_chapters,
                   (SELECT COUNT(*) FROM read_chapter rc
                     WHERE rc.source_id = le.source_id
-                      AND rc.manga_id = le.manga_id) AS "read_chapters: i32"
+                      AND rc.manga_id = le.manga_id) AS read_chapters
            FROM library_entry le
            JOIN manga m ON m.source_id = le.source_id AND m.manga_id = le.manga_id
            WHERE CASE ?
@@ -263,6 +226,11 @@ pub async fn list_library(
                    SELECT 1 FROM library_entry_category lec
                     WHERE lec.source_id = le.source_id AND lec.manga_id = le.manga_id
                       AND lec.category_id = ?)
+                AND NOT EXISTS (
+                   SELECT 1 FROM library_entry_category lec2
+                     JOIN category c2 ON c2.id = lec2.category_id
+                    WHERE lec2.source_id = le.source_id AND lec2.manga_id = le.manga_id
+                      AND lec2.category_id != ? AND c2.locked = 1)
            END
              AND (? = '' OR CASE ?
                  WHEN 'title' THEN m.title LIKE ? ESCAPE '\'
@@ -275,18 +243,32 @@ pub async fn list_library(
                      SELECT 1 FROM json_each(m.tags) WHERE value LIKE ? ESCAPE '\')
              END)
            ORDER BY le.added_at DESC"#,
-        mode,
-        category_id,
-        field,
-        field,
-        pattern,
-        pattern,
-        pattern,
-        pattern,
-        pattern
     )
+    .bind(mode)
+    .bind(&category_id)
+    .bind(&category_id)
+    .bind(field)
+    .bind(field)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(&pattern)
     .fetch_all(pool)
-    .await?;
+    .await?
+    .into_iter()
+    .map(|row| -> Result<LibraryItem, sqlx::Error> {
+        Ok(LibraryItem {
+            source_id: row.try_get("source_id")?,
+            manga_id: row.try_get("manga_id")?,
+            title: row.try_get("title")?,
+            cover_url: row.try_get("cover_url")?,
+            added_at: row.try_get::<DateTime<Utc>, _>("added_at")?,
+            cached_total_chapters: row.try_get("cached_total_chapters")?,
+            read_chapters: row.try_get("read_chapters")?,
+        })
+    })
+    .collect::<Result<Vec<_>, _>>()?;
 
     if let CategoryFilter::Category { id } = filter {
         let sort = sqlx::query_scalar!("SELECT sort_mode FROM category WHERE id = ?", id)

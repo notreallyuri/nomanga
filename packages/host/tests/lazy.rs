@@ -111,7 +111,11 @@ fn a_disabled_source_is_never_compiled() {
     );
 
     registry.set_source_enabled(&id, true).unwrap();
-    registry.source(&id).unwrap().with_plugin(|_| Ok(())).unwrap();
+    registry
+        .source(&id)
+        .unwrap()
+        .with_plugin(|_| Ok(()))
+        .unwrap();
     assert_eq!(registry.loaded_count(), 1);
 
     std::fs::remove_dir_all(&dir).ok();
@@ -123,7 +127,11 @@ fn turning_a_source_off_releases_what_it_had_built() {
     let (dir, registry) = installed("lazy-gate-off", &wasm);
 
     let id = registry.sources()[0].id.clone();
-    registry.source(&id).unwrap().with_plugin(|_| Ok(())).unwrap();
+    registry
+        .source(&id)
+        .unwrap()
+        .with_plugin(|_| Ok(()))
+        .unwrap();
     assert_eq!(registry.loaded_count(), 1);
 
     registry.set_source_enabled(&id, false).unwrap();
@@ -144,7 +152,11 @@ fn an_idle_source_is_evicted_and_rebuilt_on_the_next_call() {
     let (dir, registry) = installed("lazy-evict", &wasm);
 
     let id = registry.sources()[0].id.clone();
-    registry.source(&id).unwrap().with_plugin(|_| Ok(())).unwrap();
+    registry
+        .source(&id)
+        .unwrap()
+        .with_plugin(|_| Ok(()))
+        .unwrap();
     assert_eq!(registry.loaded_count(), 1);
 
     // Nothing has been idle for an hour, so nothing should go.
@@ -154,7 +166,11 @@ fn an_idle_source_is_evicted_and_rebuilt_on_the_next_call() {
     assert_eq!(registry.evict_idle(Duration::ZERO), 1);
     assert_eq!(registry.loaded_count(), 0);
 
-    registry.source(&id).unwrap().with_plugin(|_| Ok(())).unwrap();
+    registry
+        .source(&id)
+        .unwrap()
+        .with_plugin(|_| Ok(()))
+        .unwrap();
     assert_eq!(
         registry.loaded_count(),
         1,
@@ -178,7 +194,9 @@ fn a_source_being_used_is_not_evicted_from_under_the_call() {
         .with_plugin(|_| {
             let registry = &registry;
             Ok(std::thread::scope(|s| {
-                s.spawn(|| registry.evict_idle(Duration::ZERO)).join().unwrap()
+                s.spawn(|| registry.evict_idle(Duration::ZERO))
+                    .join()
+                    .unwrap()
             }))
         })
         .unwrap();
@@ -195,7 +213,11 @@ fn changing_settings_drops_the_instance_instead_of_rebuilding_it() {
     let (dir, registry) = installed("lazy-config", &wasm);
 
     let id = registry.sources()[0].id.clone();
-    registry.source(&id).unwrap().with_plugin(|_| Ok(())).unwrap();
+    registry
+        .source(&id)
+        .unwrap()
+        .with_plugin(|_| Ok(()))
+        .unwrap();
     assert_eq!(registry.loaded_count(), 1);
 
     registry
@@ -209,7 +231,11 @@ fn changing_settings_drops_the_instance_instead_of_rebuilding_it() {
     );
 
     // And the source still works afterwards, rebuilt with the new config.
-    registry.source(&id).unwrap().with_plugin(|_| Ok(())).unwrap();
+    registry
+        .source(&id)
+        .unwrap()
+        .with_plugin(|_| Ok(()))
+        .unwrap();
     assert_eq!(registry.loaded_count(), 1);
 
     std::fs::remove_dir_all(&dir).ok();

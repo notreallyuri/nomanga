@@ -11,6 +11,20 @@ pub enum SourceMethod {
     Pages,
 }
 
+impl SourceMethod {
+    /// Every method a source can be called through. What a host iterates when
+    /// it has to say something about all of them at once -- applying a default
+    /// budget, or holding a source back after it asked us to slow down.
+    pub const ALL: [Self; 6] = [
+        Self::Homepage,
+        Self::Search,
+        Self::Section,
+        Self::Manga,
+        Self::Chapters,
+        Self::Pages,
+    ];
+}
+
 /// At most `requests` calls to `method` per `per_ms`. The host enforces it by
 /// delaying calls that would exceed the budget, never dropping them.
 #[cfg_attr(feature = "typescript", derive(specta::Type))]

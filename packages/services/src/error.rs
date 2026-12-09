@@ -18,6 +18,10 @@ pub enum ServiceError {
     CategoryNotFound { id: String },
     #[error("backup was written by a newer version (found {found}, supports up to {supported})")]
     BackupVersion { found: u32, supported: u32 },
+    #[error("backup expands past the {limit_bytes} byte limit")]
+    BackupTooLarge { limit_bytes: u64 },
+    #[error("the sync manifest names an invalid snapshot file: {file:?}")]
+    SyncInvalidManifest { file: String },
     #[error("no sync folder has been chosen")]
     SyncNotConfigured,
     #[error("the sync folder has no snapshot yet")]
@@ -28,6 +32,10 @@ pub enum ServiceError {
     SyncHookTimeout { kind: String, seconds: u64 },
     #[error("the current library password is incorrect")]
     LibraryLockPassword,
+    #[error("the library password cannot be empty")]
+    LibraryLockEmpty,
+    #[error("set a library password before locking a category")]
+    LibraryLockNotSet,
     #[error("could not hash the library password: {0}")]
     LibraryLockHash(String),
 }

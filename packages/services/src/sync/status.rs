@@ -1,6 +1,7 @@
 use super::state::SyncState;
 use crate::error::ServiceResult;
 use chrono::{DateTime, Utc};
+pub use nomanga_dto::sync::SyncStatus;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::path::Path;
@@ -14,22 +15,6 @@ pub struct Manifest {
     pub created_at: DateTime<Utc>,
     pub app_version: String,
     pub file: String,
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct SyncStatus {
-    pub folder: Option<String>,
-    pub device_name: String,
-    pub remote_device_name: Option<String>,
-    pub remote_created_at: Option<String>,
-    pub remote_is_this_device: bool,
-    pub local_activity_at: Option<String>,
-    pub last_push_at: Option<String>,
-    pub last_pull_at: Option<String>,
-    pub local_changes_since_remote: bool,
-    pub post_push_command: Option<String>,
-    pub pre_pull_command: Option<String>,
 }
 
 pub async fn local_activity_at(pool: &SqlitePool) -> ServiceResult<Option<DateTime<Utc>>> {

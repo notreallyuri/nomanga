@@ -1,16 +1,9 @@
 use crate::error::ServiceResult;
 use crate::now;
-use serde::{Deserialize, Serialize};
+pub use nomanga_dto::cache::ImageCacheStats;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-pub struct ImageCacheStats {
-    pub file_count: u32,
-    pub total_bytes: f64,
-}
 
 pub fn key(url: &str) -> String {
     let digest = Sha256::digest(url.as_bytes());
@@ -18,7 +11,11 @@ pub fn key(url: &str) -> String {
 }
 
 pub fn path(root: &Path, key: &str) -> PathBuf {
-    root.join(&key[..2]).join(key)
+    root.join(key.get(..2).unwrap_or("_")).join(key)
+}
+
+fn is_key(key: &str) -> bool {
+    key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub async fn read(
@@ -68,13 +65,7 @@ pub async fn write(
     let key = key(url);
     let file = path(root, &key);
 
-    if let Some(parent) = file.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-
-    let tmp = file.with_extension("tmp");
-    tokio::fs::write(&tmp, bytes).await?;
-    tokio::fs::rename(&tmp, &file).await?;
+    crate::atomic::write_async(&file, bytes).await?;
 
     let byte_size = bytes.len() as i64;
     let ts = now();
@@ -115,11 +106,10 @@ pub async fn stats(pool: &SqlitePool) -> ServiceResult<ImageCacheStats> {
 }
 
 async fn total_bytes(pool: &SqlitePool) -> ServiceResult<i64> {
-    let row = sqlx::query!(
-        r#"SELECT COALESCE(SUM(byte_size), 0) AS "total!: i64" FROM image_cache"#
-    )
-    .fetch_one(pool)
-    .await?;
+    let row =
+        sqlx::query!(r#"SELECT COALESCE(SUM(byte_size), 0) AS "total!: i64" FROM image_cache"#)
+            .fetch_one(pool)
+            .await?;
 
     Ok(row.total)
 }
@@ -146,7 +136,9 @@ pub async fn evict_to(pool: &SqlitePool, root: &Path, max_bytes: u64) -> Service
         if total - freed <= target {
             break;
         }
-        tokio::fs::remove_file(path(root, &victim.key)).await.ok();
+        if is_key(&victim.key) {
+            tokio::fs::remove_file(path(root, &victim.key)).await.ok();
+        }
         forget(pool, &victim.key).await?;
         freed += victim.byte_size;
     }
@@ -318,5 +310,61 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn concurrent_writes_to_one_url_leave_a_whole_file_and_no_temps() {
+        let pool = open_in_memory().await.unwrap();
+        let root = tempdir();
+        let url = "https://x/same.jpg";
+
+        let payloads: Vec<Vec<u8>> = (0..16_u8).map(|i| vec![i; 256 * 1024]).collect();
+        let handles: Vec<_> = payloads
+            .iter()
+            .cloned()
+            .map(|bytes| {
+                let pool = pool.clone();
+                let root = root.clone();
+                tokio::spawn(async move {
+                    write(&pool, &root, url, "image/jpeg", &bytes, NO_LIMIT).await
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.await.unwrap().unwrap();
+        }
+
+        let (bytes, _) = read(&pool, &root, url).await.unwrap().unwrap();
+        assert!(payloads.contains(&bytes), "file is a mix of writers");
+
+        let shard = path(&root, &key(url)).parent().unwrap().to_path_buf();
+        let names: Vec<_> = std::fs::read_dir(shard)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![key(url)]);
+    }
+
+    #[tokio::test]
+    async fn eviction_tolerates_malformed_keys() {
+        let pool = open_in_memory().await.unwrap();
+        let root = tempdir();
+
+        for bad in ["", "a", "../../escape"] {
+            sqlx::query(
+                "INSERT INTO image_cache (key, url, content_type, byte_size, created_at, accessed_at)
+                 VALUES (?, ?, 'image/jpeg', 100, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            )
+            .bind(bad)
+            .bind(format!("https://x/{bad}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(path(&root, "a"), root.join("_").join("a"));
+        evict_to(&pool, &root, 0).await.unwrap();
+        assert_eq!(stats(&pool).await.unwrap().file_count, 0);
     }
 }

@@ -10,7 +10,12 @@ const SIZE: u32 = 64;
 /// `source` is a URL or a local path — several sources hotlink-protect or
 /// Cloudflare their favicon, and those have to be supplied as a file.
 pub fn build(source: &str, out: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let bytes = if source.starts_with("http://") || source.starts_with("https://") {
+    let is_url = ["http://", "https://"].iter().any(|prefix| {
+        source
+            .get(..prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+    });
+    let bytes = if is_url {
         fetch(source)?
     } else {
         std::fs::read(source)?
@@ -44,7 +49,13 @@ pub fn build(source: &str, out: &str) -> Result<(), Box<dyn std::error::Error>> 
 }
 
 fn fetch(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut response = ureq::get(url)
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .into();
+
+    let mut response = agent
+        .get(url)
         .header("User-Agent", nomanga_core::extension::common::USER_AGENT)
         .call()
         .map_err(|e| format!("could not fetch {url}: {e}"))?;

@@ -17,12 +17,19 @@ use nomanga_core::{
     },
 };
 use std::collections::HashMap;
+use std::time::Duration;
 
 pub mod error;
 pub mod rate_limit;
+pub mod registry;
 pub mod snapshot;
 pub mod transport;
-pub mod registry;
+
+// Per call, and counting the time spent waiting on the network: a source that
+// pages through a long chapter list does all of it inside one call.
+const CALL_TIMEOUT: Duration = Duration::from_secs(300);
+/// In 64 KiB wasm pages: 256 MiB.
+const CALL_MEMORY_PAGES: u32 = 4096;
 
 pub struct ExtensionMetadata {
     pub extension: ExtensionInfo,
@@ -67,7 +74,7 @@ impl ExtensionMetadata {
     // long as it stays loaded.
     pub fn compile(
         &self,
-        allowed_hosts: Vec<String>,
+        _allowed_hosts: Vec<String>,
         config: HashMap<String, String>,
         transport: crate::transport::TransportContext,
     ) -> HostResult<CompiledExtension> {
@@ -76,8 +83,13 @@ impl ExtensionMetadata {
             source,
         })?;
 
-        let mut manifest =
-            Manifest::new([Wasm::data(bytes)]).with_allowed_hosts(allowed_hosts.into_iter());
+        // Extensions must reach the network only through `nomanga_fetch`, which
+        // enforces `allowed_hosts` on redirects as well as the initial URL. Leaving
+        // Extism's built-in HTTP allow-list empty prevents `extism:host/env::http_request`
+        // from bypassing redirect checks.
+        let mut manifest = Manifest::new([Wasm::data(bytes)])
+            .with_timeout(CALL_TIMEOUT)
+            .with_memory_max(CALL_MEMORY_PAGES);
 
         // Config reaches the guest through the manifest, which is baked into the
         // compiled artefact -- so a settings change has to recompile, and
@@ -110,7 +122,8 @@ impl ExtensionMetadata {
         config: HashMap<String, String>,
         transport: crate::transport::TransportContext,
     ) -> HostResult<LoadedExtension> {
-        self.compile(allowed_hosts, config, transport)?.instantiate()
+        self.compile(allowed_hosts, config, transport)?
+            .instantiate()
     }
 }
 
@@ -196,6 +209,7 @@ impl LoadedExtension {
     // numbers there. Answers outside `SourceResult`.
     pub fn rate_limits(&mut self, source_id: &str) -> HostResult<Vec<RateLimit>> {
         self.ensure_source(source_id)?;
+        crate::transport::set_source(&self.transport_data, source_id);
 
         let Json(limits): Json<Vec<RateLimit>> = self.plugin.call(
             "get_rate_limits",

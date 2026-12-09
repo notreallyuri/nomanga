@@ -21,10 +21,10 @@ pub async fn save_settings(
     state: State<'_, AppState>,
     new_settings: Settings,
 ) -> CommandResult<()> {
-    settings::save(&state.settings_path, &new_settings)?;
+    let saved = settings::save(&state.settings_path, &new_settings)?;
 
     let mut guard = state.settings.write()?;
-    *guard = new_settings;
+    *guard = saved;
 
     Ok(())
 }

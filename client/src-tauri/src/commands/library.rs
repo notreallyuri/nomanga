@@ -9,19 +9,14 @@ use nomanga_services::library::{
     self, Category, CategoryCount, CategoryFilter, CategoryOptions, EntryRef, LibraryItem,
     LibrarySearch, LibraryUpdate, RefreshScope,
 };
-use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use tauri::State;
 use tauri_specta::Event;
+pub use nomanga_dto::library::{RefreshFailure, RefreshSummary};
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct RefreshSummary {
-    pub checked: u32,
-    pub new_chapters: u32,
-    pub cancelled: bool,
-}
+
 
 #[tauri::command]
 #[specta::specta]
@@ -68,6 +63,7 @@ pub async fn run_refresh(
     let mut checked = 0u32;
     let mut new_chapters = 0u32;
     let mut cancelled = false;
+    let mut failed: Vec<RefreshFailure> = Vec::new();
 
     for (index, target) in targets.iter().enumerate() {
         // Checked before the fetch rather than after, so cancelling does not
@@ -85,9 +81,23 @@ pub async fn run_refresh(
         .emit(app)
         .ok();
 
+        // A source that will not resolve -- an extension uninstalled since the
+        // entry was saved, or one that failed to compile this session -- is this
+        // entry's problem, not the run's.
         let handle = {
             let registry = registry.read()?;
-            registry.source(&target.source_id)?
+            match registry.source(&target.source_id) {
+                Ok(handle) => handle,
+                Err(error) => {
+                    failed.push(RefreshFailure {
+                        source_id: target.source_id.clone(),
+                        manga_id: target.manga_id.clone(),
+                        title: target.title.clone(),
+                        error: error.to_string(),
+                    });
+                    continue;
+                }
+            }
         };
 
         let manga_id = target.manga_id.clone();
@@ -102,15 +112,26 @@ pub async fn run_refresh(
             message: format!("task panicked: {e}"),
         })?;
 
-        // A single flaky source shouldn't abort the whole run.
-        if let Ok(chapters) = fetched {
-            new_chapters +=
-                library::sync_chapters(pool, &target.source_id, &target.manga_id, &chapters)
-                    .await?;
-            checked += 1;
-        }
+        // A single flaky source shouldn't abort the whole run, but its error is
+        // carried out in the summary so the caller can say what went unchecked.
+        match fetched {
+            Ok(chapters) => {
+                new_chapters +=
+                    library::sync_chapters(pool, &target.source_id, &target.manga_id, &chapters)
+                        .await?;
+                checked += 1;
 
-        library::mark_checked(pool, &target.source_id, &target.manga_id).await?;
+                // Only a real check is stamped; stamping a failure would put the
+                // entry under the throttle in `entries_to_refresh`.
+                library::mark_checked(pool, &target.source_id, &target.manga_id).await?;
+            }
+            Err(error) => failed.push(RefreshFailure {
+                source_id: target.source_id.clone(),
+                manga_id: target.manga_id.clone(),
+                title: target.title.clone(),
+                error: error.to_string(),
+            }),
+        }
     }
 
     // Terminal event either way. Listeners treat `done == total` as "the run is
@@ -129,6 +150,7 @@ pub async fn run_refresh(
         checked,
         new_chapters,
         cancelled,
+        failed,
     })
 }
 

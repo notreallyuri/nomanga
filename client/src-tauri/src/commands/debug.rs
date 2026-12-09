@@ -1,37 +1,15 @@
-use nomanga_services::cache::image::{self, ImageCacheStats};
-use nomanga_services::debug::{self, TableCount, TablePage};
-use nomanga_services::settings::Settings;
-use serde::{Deserialize, Serialize};
+use nomanga_services::cache::image::{self};
+use nomanga_services::debug::{self, TablePage};
 use tauri::State;
 
 use crate::{error::CommandResult, AppState};
+pub use nomanga_dto::debug::{CallEntry, CallLogState, DebugExtension, DebugPath, DebugState};
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct DebugPath {
-    pub name: String,
-    pub path: String,
-    pub exists: bool,
-}
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct DebugExtension {
-    pub id: String,
-    pub version: String,
-    pub abi_version: u32,
-    pub sources: Vec<String>,
-}
 
-#[derive(Clone, Serialize, Deserialize, specta::Type)]
-pub struct DebugState {
-    pub app_version: String,
-    pub abi_version: u32,
-    pub device_name: String,
-    pub paths: Vec<DebugPath>,
-    pub extensions: Vec<DebugExtension>,
-    pub image_cache: ImageCacheStats,
-    pub tables: Vec<TableCount>,
-    pub settings: Settings,
-}
+
+
+
 
 fn path_entry(name: &str, path: &std::path::Path) -> DebugPath {
     DebugPath {
@@ -108,27 +86,9 @@ pub async fn debug_table(
     Ok(res)
 }
 
-#[derive(Clone, Serialize, Deserialize, specta::Type)]
-pub struct CallEntry {
-    pub source_id: String,
-    pub method: String,
-    pub url: String,
-    pub status: Option<u16>,
-    pub error: Option<String>,
-    pub duration_ms: f64,
-    pub at: String,
-    pub request_headers: Vec<(String, String)>,
-    pub response_headers: Vec<(String, String)>,
-    pub body: String,
-    pub body_bytes: f64,
-    pub truncated: bool,
-}
 
-#[derive(Clone, Serialize, Deserialize, specta::Type)]
-pub struct CallLogState {
-    pub recording: bool,
-    pub entries: Vec<CallEntry>,
-}
+
+
 
 #[tauri::command]
 #[specta::specta]

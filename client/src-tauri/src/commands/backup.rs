@@ -47,8 +47,8 @@ pub async fn import_backup(
 
     let report = backup::import(&state.pool, &restored, mode, &ids).await?;
 
-    settings::save(&state.settings_path, &restored.settings)?;
-    *state.settings.write()? = restored.settings;
+    let saved = settings::save(&state.settings_path, &restored.settings)?;
+    *state.settings.write()? = saved;
 
     Ok(report)
 }

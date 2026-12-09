@@ -1,13 +1,9 @@
 use crate::{error::CommandResult, AppState};
 use nomanga_services::history::{self, ContinueReadingItem, ReadProgress};
-use serde::{Deserialize, Serialize};
 use tauri::State;
+pub use nomanga_dto::history::HistoryEntryRef;
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub struct HistoryEntryRef {
-    pub source_id: String,
-    pub manga_id: String,
-}
+
 
 #[tauri::command]
 #[specta::specta]

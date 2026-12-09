@@ -10,6 +10,13 @@ use nomanga_core::extension::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+// Declarations are constants read with the network denied, so a module that
+// needs longer or more than this is stuck or hostile rather than busy.
+const BUILD_TIMEOUT: Duration = Duration::from_secs(15);
+/// In 64 KiB wasm pages: 128 MiB.
+const BUILD_MEMORY_PAGES: u32 = 2048;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SourceSnapshot {
@@ -34,37 +41,50 @@ pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+pub(crate) fn ensure_abi_supported(found: u32) -> HostResult<()> {
+    if found < ABI_MIN_SUPPORTED {
+        return Err(HostError::AbiTooOld {
+            found,
+            min: ABI_MIN_SUPPORTED,
+        });
+    }
+    if found > ABI_VERSION {
+        return Err(HostError::AbiTooNew {
+            found,
+            max: ABI_VERSION,
+        });
+    }
+
+    Ok(())
+}
+
 impl ExtensionSnapshot {
-    // The only place that compiles a module purely to read declarations. Every
-    // value collected here is a constant of the build -- no source consults its
-    // settings while answering -- so the result stays valid until the wasm
-    // itself changes, which `wasm_sha256` is what detects.
     pub fn build(wasm_path: &Path) -> HostResult<Self> {
         let bytes = std::fs::read(wasm_path).map_err(|source| HostError::WasmRead {
             path: wasm_path.to_string_lossy().into_owned(),
             source,
         })?;
-        let wasm_sha256 = digest(&bytes);
 
-        let manifest = Manifest::new([Wasm::data(bytes)]);
+        Self::build_from_bytes(&bytes)
+    }
+
+    // The only place that compiles a module purely to read declarations. Every
+    // value collected here is a constant of the build -- no source consults its
+    // settings while answering -- so the result stays valid until the wasm
+    // itself changes, which `wasm_sha256` is what detects.
+    pub fn build_from_bytes(bytes: &[u8]) -> HostResult<Self> {
+        let wasm_sha256 = digest(bytes);
+
+        let manifest = Manifest::new([Wasm::data(bytes.to_vec())])
+            .with_timeout(BUILD_TIMEOUT)
+            .with_memory_max(BUILD_MEMORY_PAGES);
         let (functions, _) =
             crate::transport::functions(crate::transport::denied().context(Vec::new()));
         let mut plugin = Plugin::new(&manifest, functions, true)?;
 
         let Json(extension): Json<ExtensionInfo> = plugin.call("get_extension", ())?;
 
-        if extension.abi_version < ABI_MIN_SUPPORTED {
-            return Err(HostError::AbiTooOld {
-                found: extension.abi_version,
-                min: ABI_MIN_SUPPORTED,
-            });
-        }
-        if extension.abi_version > ABI_VERSION {
-            return Err(HostError::AbiTooNew {
-                found: extension.abi_version,
-                max: ABI_VERSION,
-            });
-        }
+        ensure_abi_supported(extension.abi_version)?;
 
         let Json(infos): Json<Vec<SourceInfo>> = plugin.call("get_sources", ())?;
 
@@ -77,8 +97,7 @@ impl ExtensionSnapshot {
                 })
             };
 
-            let Json(filters): Json<Vec<Filter>> =
-                plugin.call("get_filters", sourced(&info.id))?;
+            let Json(filters): Json<Vec<Filter>> = plugin.call("get_filters", sourced(&info.id))?;
             let Json(settings): Json<Vec<Setting>> =
                 plugin.call("get_settings", sourced(&info.id))?;
             let Json(rate_limits): Json<Vec<RateLimit>> =

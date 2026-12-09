@@ -1,0 +1,22 @@
+[package]
+name = "nomanga-dto"
+version.workspace = true
+edition = "2024"
+description = "Plain data shared across the nomanga IPC boundary: settings and command payloads"
+repository.workspace = true
+license.workspace = true
+# Travels with the client and services when they split out, and is not useful
+# on its own. Kept off crates.io for the same reason services is.
+publish = false
+
+[features]
+typescript = ["dep:specta", "nomanga-core/typescript"]
+
+[dependencies]
+nomanga-core = { path = "../core", version = "0.1.0" }
+serde = { workspace = true }
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
+specta = { version = "2.0.0-rc.25", features = ["derive", "chrono"], optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

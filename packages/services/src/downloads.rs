@@ -1,11 +1,15 @@
 use crate::error::ServiceResult;
 use crate::now;
 use nomanga_core::data::chapter::Page;
-use serde::{Deserialize, Serialize};
+pub use nomanga_dto::downloads::{DownloadedChapter, DownloadedManga};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
 
 fn safe(component: &str) -> String {
+    if component.is_empty() {
+        return "~".to_owned();
+    }
+
     let mut out = String::with_capacity(component.len());
     for b in component.bytes() {
         match b {
@@ -100,10 +104,7 @@ pub struct PendingDownload {
     pub title: String,
 }
 
-pub async fn remember_pending(
-    pool: &SqlitePool,
-    entries: &[PendingDownload],
-) -> ServiceResult<()> {
+pub async fn remember_pending(pool: &SqlitePool, entries: &[PendingDownload]) -> ServiceResult<()> {
     if entries.is_empty() {
         return Ok(());
     }
@@ -160,13 +161,15 @@ pub async fn forget_all_pending(pool: &SqlitePool) -> ServiceResult<()> {
 }
 
 pub async fn pending_downloads(pool: &SqlitePool) -> ServiceResult<Vec<PendingDownload>> {
-    sqlx::query!("DELETE FROM download_queue AS q
+    sqlx::query!(
+        "DELETE FROM download_queue AS q
                    WHERE EXISTS (SELECT 1 FROM downloaded_chapter dc
                                   WHERE dc.source_id = q.source_id
                                     AND dc.manga_id = q.manga_id
-                                    AND dc.chapter_id = q.chapter_id)")
-        .execute(pool)
-        .await?;
+                                    AND dc.chapter_id = q.chapter_id)"
+    )
+    .execute(pool)
+    .await?;
 
     let rows = sqlx::query!(
         "SELECT source_id, manga_id, manga_title, chapter_id, title
@@ -269,29 +272,6 @@ pub async fn remove_chapter(
     Ok(())
 }
 
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct DownloadedChapter {
-    pub source_id: String,
-    pub manga_id: String,
-    pub chapter_id: String,
-    pub title: String,
-    pub page_count: u32,
-    pub total_bytes: f64,
-    pub downloaded_at: String,
-}
-
-#[cfg_attr(feature = "typescript", derive(specta::Type))]
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct DownloadedManga {
-    pub source_id: String,
-    pub manga_id: String,
-    pub title: String,
-    pub cover_url: String,
-    pub total_bytes: f64,
-    pub chapters: Vec<DownloadedChapter>,
-}
-
 pub async fn list_downloads(pool: &SqlitePool) -> ServiceResult<Vec<DownloadedManga>> {
     let rows = sqlx::query!(
         r#"SELECT
@@ -342,4 +322,29 @@ pub async fn list_downloads(pool: &SqlitePool) -> ServiceResult<Vec<DownloadedMa
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Component;
+
+    #[test]
+    fn empty_ids_stay_three_levels_below_the_root() {
+        let root = Path::new("/downloads");
+
+        for (s, m, c) in [("", "", ""), ("src", "", ""), ("", "m", ""), ("", "", "c")] {
+            let dir = chapter_dir(root, s, m, c);
+            let rel: Vec<_> = dir.strip_prefix(root).unwrap().components().collect();
+            assert_eq!(rel.len(), 3, "{dir:?}");
+            assert!(rel.iter().all(|c| matches!(c, Component::Normal(_))), "{dir:?}");
+        }
+    }
+
+    #[test]
+    fn the_empty_marker_cannot_collide_with_a_real_id() {
+        assert_eq!(safe(""), "~");
+        assert_eq!(safe("~"), "%7E");
+        assert_eq!(safe(".."), "%2E%2E");
+    }
 }
