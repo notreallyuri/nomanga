@@ -14,6 +14,7 @@ pub mod library;
 pub mod manga;
 pub mod persist;
 pub mod reader;
+pub mod self_update;
 pub mod settings;
 pub mod sources;
 pub mod sync;

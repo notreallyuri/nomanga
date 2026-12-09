@@ -80,7 +80,7 @@ fn unquote_dev_handler_exec() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_os::init())
         // Must stay first, and must come before deep-link: on Linux and Windows
         // a nomanga:// link launches a fresh process with the URL in argv, so
@@ -94,7 +94,12 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_deep_link::init());
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    builder
         .register_asynchronous_uri_scheme_protocol(image_proxy::SCHEME, image_proxy::handle)
         .invoke_handler(tauri::generate_handler![
             // library
@@ -206,7 +211,12 @@ pub fn run() {
             //startup
             startup::take_startup_warnings,
             // window
-            commands::window::window_controls
+            commands::window::window_controls,
+            // app updates
+            commands::self_update::self_update_supported,
+            commands::self_update::app_version,
+            commands::self_update::check_self_update,
+            commands::self_update::install_self_update
         ])
         .setup(move |app| {
             // A packaged build gets nomanga:// from its installer or .desktop
@@ -345,6 +355,9 @@ pub fn run() {
                 settings_write_lock: Arc::new(tokio::sync::Mutex::new(())),
                 challenge_lock: Arc::new(tokio::sync::Mutex::new(())),
             });
+
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            app.manage(commands::self_update::PendingUpdate::default());
 
             tauri::async_runtime::spawn(downloads::restore(handle.clone()));
             tauri::async_runtime::spawn(background::run_loop(handle.clone()));

@@ -37,6 +37,9 @@ tauri-plugin-deep-link = "2.4.9"
 tauri-plugin-single-instance = { version = "2.4.3", features = ["deep-link"] }
 tauri-plugin-os = "2"
 
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+tauri-plugin-updater = "2"
+
 # Only for asking the process heap to give its free lists back -- see
 # `memory::release_to_os`.
 [target.'cfg(windows)'.dependencies]
