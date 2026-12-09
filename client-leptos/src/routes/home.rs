@@ -7,7 +7,7 @@ use nomanga_dto::library::{CategoryFilter, LibraryUpdate};
 use phosphor_leptos::{ARROW_RIGHT, BOOK, BOOK_OPEN, BOOKS, COMPASS, Icon, IconWeight, PLAY};
 
 use crate::components::brand::SketchRule;
-use crate::components::browse::ScrollRow;
+use crate::components::browse::{ScrollRow, ScrollRowItem};
 use crate::components::manga::{CoverImage, MangaCard, cover_class};
 use crate::components::nc::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::nc::context_menu::*;
@@ -199,9 +199,9 @@ fn Row(#[prop(into)] compact: Signal<bool>, children: Children) -> impl IntoView
 #[component]
 fn Card(#[prop(into)] compact: Signal<bool>, children: Children) -> impl IntoView {
     view! {
-        <div class=move || {
-            cn!("shrink-0 snap-start", card_width(compact.get()))
-        }>{children()}</div>
+        <ScrollRowItem class=Signal::derive(move || {
+            card_width(compact.get()).to_owned()
+        })>{children()}</ScrollRowItem>
     }
 }
 

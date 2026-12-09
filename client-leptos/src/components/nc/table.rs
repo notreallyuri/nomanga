@@ -1,5 +1,5 @@
-use leptos::prelude::*;
 use nocomponents::cn;
+use leptos::prelude::*;
 
 #[component]
 pub fn Table(#[prop(optional, into)] class: Signal<String>, children: Children) -> impl IntoView {

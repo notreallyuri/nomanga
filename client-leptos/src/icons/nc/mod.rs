@@ -6,6 +6,7 @@
 pub mod check;
 pub mod chevron;
 pub mod circle;
+pub mod grip;
 pub mod icon;
 pub mod minus;
 pub mod panel;
@@ -17,6 +18,7 @@ pub mod prelude {
     pub use super::check::*;
     pub use super::chevron::*;
     pub use super::circle::*;
+    pub use super::grip::*;
     pub use super::icon::*;
     pub use super::minus::*;
     pub use super::panel::*;

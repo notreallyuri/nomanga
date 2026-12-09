@@ -1,10 +1,10 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::tabs::TabsContentRoot;
 use nocomponents::primitives::tabs::TabsListRoot;
 use nocomponents::primitives::tabs::TabsRoot;
 use nocomponents::primitives::tabs::TabsTriggerRoot;
 use nocomponents::utils::controllable::forward;
+use leptos::prelude::*;
 
 #[allow(unused_imports)]
 pub use nocomponents::primitives::tabs::TabsListVariants;

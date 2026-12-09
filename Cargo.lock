@@ -3893,9 +3893,9 @@ dependencies = [
 
 [[package]]
 name = "nocomponents"
-version = "0.6.9"
+version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8570a813e578271e5c648cc2e986f9a486c64fd714a9c0708572cddf2f290529"
+checksum = "63d56759d608dedb22f44bed64dd04e06637d5e9c981670816415c39bab44d1e"
 dependencies = [
  "floating-ui-leptos",
  "js-sys",
@@ -3912,9 +3912,9 @@ dependencies = [
 
 [[package]]
 name = "nocomponents-core"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2eeed49c263e7a345ff762450635f2e74f8b6741b8432eb8572945a0c869405"
+checksum = "406ee8e2c1c4f9ff0c42829b075c1db591c32d380bd9ffebb516b89ea5b68f97"
 dependencies = [
  "js-sys",
  "wasm-bindgen",

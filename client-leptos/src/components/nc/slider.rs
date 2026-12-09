@@ -1,10 +1,10 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::slider::SliderRangeRoot;
 use nocomponents::primitives::slider::SliderRoot;
 use nocomponents::primitives::slider::SliderThumbRoot;
 use nocomponents::primitives::slider::SliderTrackRoot;
 use nocomponents::utils::controllable::controllable;
+use leptos::prelude::*;
 
 #[allow(unused_imports)]
 pub use nocomponents::utils::types::Orientation;
@@ -15,6 +15,7 @@ pub fn Slider(
     #[prop(into, default = 100.0.into())] max: Signal<f64>,
     #[prop(into, default = 1.0.into())] step: Signal<f64>,
     #[prop(optional)] orientation: Orientation,
+    #[prop(optional, into)] inverted: Signal<bool>,
     #[prop(optional, into)] disabled: Signal<bool>,
     #[prop(optional, into)] class: Signal<String>,
     #[prop(optional, into)] id: Signal<String>,
@@ -34,6 +35,7 @@ pub fn Slider(
             max=max
             step=step
             orientation=orientation
+            inverted=inverted
             disabled=disabled
             value=values
             id=id

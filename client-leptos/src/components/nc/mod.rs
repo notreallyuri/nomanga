@@ -12,6 +12,7 @@ pub mod card;
 pub mod carousel;
 pub mod checkbox;
 pub mod collapsible;
+pub mod combobox;
 pub mod command;
 pub mod context_menu;
 pub mod dialog;
@@ -28,11 +29,14 @@ pub mod sheet;
 pub mod sidebar;
 pub mod skeleton;
 pub mod slider;
+pub mod sortable;
 pub mod switch;
 pub mod table;
 pub mod tabs;
 pub mod textarea;
 pub mod toast;
+pub mod toggle;
+pub mod toggle_group;
 pub mod tooltip;
 
 #[allow(unused_imports)]
@@ -46,6 +50,7 @@ pub mod prelude {
     pub use super::carousel::*;
     pub use super::checkbox::*;
     pub use super::collapsible::*;
+    pub use super::combobox::*;
     pub use super::command::*;
     pub use super::context_menu::*;
     pub use super::dialog::*;
@@ -62,11 +67,14 @@ pub mod prelude {
     pub use super::sidebar::*;
     pub use super::skeleton::*;
     pub use super::slider::*;
+    pub use super::sortable::*;
     pub use super::switch::*;
     pub use super::table::*;
     pub use super::tabs::*;
     pub use super::textarea::*;
     pub use super::toast::*;
+    pub use super::toggle::*;
+    pub use super::toggle_group::*;
     pub use super::tooltip::*;
 }
 // nocli:end

@@ -23,8 +23,8 @@
 //! and out of the tab order; with one it is `role="img"` named by it — for an icon that is the
 //! only content of something, though a button is better named on the button (`aria_label`).
 
-use leptos::prelude::*;
 use nocomponents::cn;
+use leptos::prelude::*;
 
 #[component]
 pub fn Icon(

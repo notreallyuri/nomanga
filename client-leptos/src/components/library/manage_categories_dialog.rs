@@ -8,7 +8,6 @@ use phosphor_leptos::{
 
 use nocomponents::utils::types::Align;
 
-use crate::components::dnd::{Sortable, SortableHandle, SortableItem};
 use crate::components::library::visuals::{CATEGORY_COLORS, CATEGORY_ICONS, category_icon};
 use crate::components::nc::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::nc::dialog::*;
@@ -16,6 +15,9 @@ use crate::components::nc::input::Input;
 use crate::components::nc::label::Label;
 use crate::components::nc::popover::*;
 use crate::components::nc::select::*;
+use crate::components::nc::sortable::{
+    Sortable, SortableHandle, SortableItem, SortableItemVariant, SortableMove, apply_move,
+};
 use crate::components::nc::switch::Switch;
 use crate::services::debug::LibraryLock;
 use crate::services::library::Library;
@@ -128,21 +130,13 @@ pub fn ManageCategoriesDialog(open: RwSignal<bool>) -> impl IntoView {
             .collect::<Vec<_>>()
     });
 
-    let sortable = Sortable::new(
-        ids,
-        Callback::new(move |order: Vec<String>| library.reorder_categories(order)),
-    );
-
-    let order = sortable.order();
-    let rows = Signal::derive(move || {
-        let categories = library.categories.get().unwrap_or_default();
-
-        order
-            .get()
-            .iter()
-            .filter_map(|id| categories.iter().find(|c| c.id == *id).cloned())
-            .collect::<Vec<_>>()
+    let on_move = Callback::new(move |mv: SortableMove| {
+        let mut next = ids.get_untracked();
+        apply_move(&mut next, &mv, |id| id.clone());
+        library.reorder_categories(next);
     });
+
+    let rows = Signal::derive(move || library.categories.get().unwrap_or_default());
 
     view! {
         <Dialog open=open>
@@ -159,13 +153,15 @@ pub fn ManageCategoriesDialog(open: RwSignal<bool>) -> impl IntoView {
                         <p class="py-2 text-muted-foreground text-sm">"No categories yet."</p>
                     </Show>
 
-                    <For
-                        each=move || rows.get()
-                        key=|category| category.id.clone()
-                        children=move |category| {
-                            view! { <CategoryRow id=category.id sortable=sortable /> }
-                        }
-                    />
+                    <Sortable label="Categories" class="gap-1" on_move=on_move>
+                        <For
+                            each=move || rows.get()
+                            key=|category| category.id.clone()
+                            children=move |category| {
+                                view! { <CategoryRow id=category.id /> }
+                            }
+                        />
+                    </Sortable>
                 </div>
 
                 <CreateRow />
@@ -175,7 +171,7 @@ pub fn ManageCategoriesDialog(open: RwSignal<bool>) -> impl IntoView {
 }
 
 #[component]
-fn CategoryRow(id: String, sortable: Sortable) -> impl IntoView {
+fn CategoryRow(id: String) -> impl IntoView {
     let library = Library::expect();
     let entry = StoredValue::new(id);
     let live = live_category(library, &entry.get_value());
@@ -210,100 +206,103 @@ fn CategoryRow(id: String, sortable: Sortable) -> impl IntoView {
     };
 
     view! {
-        <Show
-            when=move || editing.get()
-            fallback=move || {
-                view! {
-                    <SortableItem
-                        sortable=sortable
-                        id=entry.get_value()
-                        class="flex items-center gap-1.5 rounded-md"
-                        dragging_class="relative z-10 bg-background opacity-80 shadow-sm"
-                    >
-                        <SortableHandle
-                            sortable=sortable
-                            id=entry.get_value()
-                            label=format!("Drag to reorder {}", name.get_untracked())
-                            class="shrink-0 cursor-grab touch-none rounded-sm text-muted-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
-                        />
-
-                        <CategoryBadge category=live />
-                        <span class="flex-1 truncate text-sm">{move || name.get()}</span>
-
-                        <Show when=move || is_default.get()>
-                            <span class="shrink-0 text-muted-foreground">
-                                <Icon icon=STAR size="14px" weight=IconWeight::Fill />
-                            </span>
-                        </Show>
-                        <Show when=move || is_hidden.get()>
-                            <span class="shrink-0 text-muted-foreground">
-                                <Icon icon=EYE_SLASH size="14px" />
-                            </span>
-                        </Show>
-                        <Show when=move || is_locked.get()>
-                            <span class="shrink-0 text-muted-foreground">
-                                <Icon icon=LOCK_KEY size="14px" />
-                            </span>
-                        </Show>
-                        <Show when=move || skips_updates.get()>
-                            <span class="shrink-0 text-muted-foreground">
-                                <Icon icon=BELL_SLASH size="14px" />
-                            </span>
-                        </Show>
-
-                        <CategoryOptionsPopover id=entry.get_value() />
-
-                        <Button
-                            size=ButtonSize::IconSm
-                            variant=ButtonVariant::Ghost
-                            on_click=Callback::new(move |_| editing.set(true))
-                        >
-                            <Icon icon=PENCIL_SIMPLE />
-                        </Button>
-                        <Button
-                            class="text-destructive"
-                            size=ButtonSize::IconSm
-                            variant=ButtonVariant::Ghost
-                            on_click=Callback::new(move |_| {
-                                library.delete_category(entry.get_value())
-                            })
-                        >
-                            <Icon icon=TRASH />
-                        </Button>
-                    </SortableItem>
-                }
-            }
+        <SortableItem
+            value=entry.get_value()
+            label=name
+            disabled=editing
+            variant=SortableItemVariant::Plain
+            class="gap-1.5 p-0 hover:bg-transparent"
         >
-            <div class="flex items-center gap-1.5">
-                <Input
-                    class="h-8"
-                    model=draft
-                    attr:autofocus=true
-                    attr:aria-label=move || format!("Rename {}", name.get())
-                    on:keydown=move |ev: leptos::ev::KeyboardEvent| {
-                        match ev.key().as_str() {
-                            "Enter" => commit(),
-                            "Escape" => reset(),
-                            _ => {}
-                        }
+            <Show
+                when=move || editing.get()
+                fallback=move || {
+                    view! {
+                        <div class="flex w-full items-center gap-1.5">
+                            <SortableHandle
+                                label=Signal::derive(move || {
+                                    format!("Drag to reorder {}", name.get())
+                                })
+                                class="size-7 hover:bg-transparent"
+                            />
+
+                            <CategoryBadge category=live />
+                            <span class="flex-1 truncate text-sm">{move || name.get()}</span>
+
+                            <Show when=move || is_default.get()>
+                                <span class="shrink-0 text-muted-foreground">
+                                    <Icon icon=STAR size="14px" weight=IconWeight::Fill />
+                                </span>
+                            </Show>
+                            <Show when=move || is_hidden.get()>
+                                <span class="shrink-0 text-muted-foreground">
+                                    <Icon icon=EYE_SLASH size="14px" />
+                                </span>
+                            </Show>
+                            <Show when=move || is_locked.get()>
+                                <span class="shrink-0 text-muted-foreground">
+                                    <Icon icon=LOCK_KEY size="14px" />
+                                </span>
+                            </Show>
+                            <Show when=move || skips_updates.get()>
+                                <span class="shrink-0 text-muted-foreground">
+                                    <Icon icon=BELL_SLASH size="14px" />
+                                </span>
+                            </Show>
+
+                            <CategoryOptionsPopover id=entry.get_value() />
+
+                            <Button
+                                size=ButtonSize::IconSm
+                                variant=ButtonVariant::Ghost
+                                on_click=Callback::new(move |_| editing.set(true))
+                            >
+                                <Icon icon=PENCIL_SIMPLE />
+                            </Button>
+                            <Button
+                                class="text-destructive"
+                                size=ButtonSize::IconSm
+                                variant=ButtonVariant::Ghost
+                                on_click=Callback::new(move |_| {
+                                    library.delete_category(entry.get_value())
+                                })
+                            >
+                                <Icon icon=TRASH />
+                            </Button>
+                        </div>
                     }
-                />
-                <Button
-                    size=ButtonSize::IconSm
-                    variant=ButtonVariant::Ghost
-                    on_click=Callback::new(move |_| commit())
-                >
-                    <Icon icon=CHECK />
-                </Button>
-                <Button
-                    size=ButtonSize::IconSm
-                    variant=ButtonVariant::Ghost
-                    on_click=Callback::new(move |_| reset())
-                >
-                    <Icon icon=X />
-                </Button>
-            </div>
-        </Show>
+                }
+            >
+                <div class="flex w-full items-center gap-1.5">
+                    <Input
+                        class="h-8"
+                        model=draft
+                        attr:autofocus=true
+                        attr:aria-label=move || format!("Rename {}", name.get())
+                        on:keydown=move |ev: leptos::ev::KeyboardEvent| {
+                            match ev.key().as_str() {
+                                "Enter" => commit(),
+                                "Escape" => reset(),
+                                _ => {}
+                            }
+                        }
+                    />
+                    <Button
+                        size=ButtonSize::IconSm
+                        variant=ButtonVariant::Ghost
+                        on_click=Callback::new(move |_| commit())
+                    >
+                        <Icon icon=CHECK />
+                    </Button>
+                    <Button
+                        size=ButtonSize::IconSm
+                        variant=ButtonVariant::Ghost
+                        on_click=Callback::new(move |_| reset())
+                    >
+                        <Icon icon=X />
+                    </Button>
+                </div>
+            </Show>
+        </SortableItem>
     }
 }
 

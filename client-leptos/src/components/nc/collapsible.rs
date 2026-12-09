@@ -1,9 +1,9 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::collapsible::CollapsibleContentRoot;
 use nocomponents::primitives::collapsible::CollapsibleRoot;
 use nocomponents::primitives::collapsible::CollapsibleTriggerRoot;
 use nocomponents::utils::controllable::forward;
+use leptos::prelude::*;
 
 #[component]
 pub fn Collapsible(

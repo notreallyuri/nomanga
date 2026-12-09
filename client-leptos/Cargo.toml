@@ -19,13 +19,6 @@ nomanga-core = { version = "0.1.0", path = "../packages/core" }
 
 
 [dependencies.nocomponents]
-version = "0.6.9"
-features = [
-  "alert", "alert_dialog", "avatar", "badge", "button", "card", 
-  "carousel", "checkbox", "collapsible", "command", "context_menu", 
-  "dialog", "dropdown_menu", "icons", "input", "input_group", "label", 
-  "popover", "primitives", "progress", "scroll_area", "select", "separator", 
-  "sheet", "sidebar", "skeleton", "slider", "switch", "table", "tabs", "textarea", 
-  "theme", "toast", "tooltip"
-]
+version = "0.6.10"
+features = ["alert", "alert_dialog", "avatar", "badge", "button", "card", "carousel", "checkbox", "collapsible", "combobox", "command", "context_menu", "dialog", "dropdown_menu", "icons", "input", "input_group", "label", "popover", "primitives", "progress", "scroll_area", "select", "separator", "sheet", "sidebar", "skeleton", "slider", "sortable", "switch", "table", "tabs", "textarea", "theme", "toast", "toggle", "toggle_group", "tooltip"]
 

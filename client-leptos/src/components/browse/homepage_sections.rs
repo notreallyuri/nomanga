@@ -4,7 +4,7 @@ use nomanga_core::data::homepage::{HomepageSection, SectionLayout};
 use phosphor_leptos::{ARROW_RIGHT, Icon};
 
 use crate::components::browse::BrowseCard;
-use crate::components::browse::ScrollRow;
+use crate::components::browse::{ScrollRow, ScrollRowItem};
 use crate::components::nc::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::nc::skeleton::Skeleton;
 use crate::services::browse::BrowseSource;
@@ -168,18 +168,15 @@ fn Section(
                     .into_iter()
                     .map(|item| {
                         view! {
-                            <div class=move || {
-                                cn!(
-                                    "shrink-0 snap-start",
-                                    if compact.get() { compact_width } else { width },
-                                )
-                            }>
+                            <ScrollRowItem class=Signal::derive(move || {
+                                if compact.get() { compact_width } else { width }.to_owned()
+                            })>
                                 <BrowseCard
                                     source_id=source_id.get_value()
                                     item=item
                                     compact_title=dense_title.then_some(true)
                                 />
-                            </div>
+                            </ScrollRowItem>
                         }
                     })
                     .collect_view()}

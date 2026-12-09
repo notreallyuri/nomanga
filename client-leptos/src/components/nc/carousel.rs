@@ -2,7 +2,6 @@ use crate::icons::nc::chevron::ChevronDown;
 use crate::icons::nc::chevron::ChevronLeft;
 use crate::icons::nc::chevron::ChevronRight;
 use crate::icons::nc::chevron::ChevronUp;
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::carousel::CarouselButtonRoot;
 use nocomponents::primitives::carousel::CarouselContentRoot;
@@ -11,7 +10,10 @@ use nocomponents::primitives::carousel::CarouselRoot;
 use nocomponents::primitives::carousel::CarouselStep;
 use nocomponents::primitives::carousel::use_carousel;
 use nocomponents::utils::icon::IconSlot;
+use leptos::prelude::*;
 
+#[allow(unused_imports)]
+pub use nocomponents::primitives::carousel::CarouselStepSize;
 #[allow(unused_imports)]
 pub use nocomponents::utils::types::Orientation;
 
@@ -19,6 +21,7 @@ pub use nocomponents::utils::types::Orientation;
 pub fn Carousel(
     #[prop(into, default = Orientation::Horizontal.into())] orientation: Signal<Orientation>,
     #[prop(optional, into)] wrap: Signal<bool>,
+    #[prop(optional, into)] step: Signal<CarouselStepSize>,
     #[prop(optional, into)] index: RwSignal<usize>,
     #[prop(optional, into)] label: Signal<String>,
     #[prop(optional, into)] class: Signal<String>,
@@ -28,9 +31,10 @@ pub fn Carousel(
         <CarouselRoot
             orientation=orientation
             wrap=wrap
+            step=step
             index=index
             label=label
-            class=move || cn!("relative", class.get())
+            class=move || cn!("group/carousel relative", class.get())
         >
             {children()}
         </CarouselRoot>

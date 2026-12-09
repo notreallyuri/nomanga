@@ -1,9 +1,9 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::scroll_area::ScrollAreaRoot;
 use nocomponents::primitives::scroll_area::ScrollAreaScrollbarRoot;
 use nocomponents::primitives::scroll_area::ScrollAreaThumbRoot;
 use nocomponents::primitives::scroll_area::ScrollAreaViewportRoot;
+use leptos::prelude::*;
 
 #[allow(unused_imports)]
 pub use nocomponents::utils::types::Orientation;

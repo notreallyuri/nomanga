@@ -4,7 +4,7 @@ use nocomponents::cn;
 use nomanga_core::extension::source::SourceInfo;
 use phosphor_leptos::{ARROW_RIGHT, ARROWS_CLOCKWISE, Icon};
 
-use crate::components::browse::{BrowseCard, ScrollRow};
+use crate::components::browse::{BrowseCard, ScrollRow, ScrollRowItem};
 use crate::components::nc::badge::{Badge, BadgeVariant};
 use crate::components::nc::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::nc::skeleton::Skeleton;
@@ -148,18 +148,15 @@ fn SourceResults(info: SourceInfo, term: String) -> impl IntoView {
                             .into_iter()
                             .map(|item| {
                                 view! {
-                                    <div class=move || {
-                                        cn!(
-                                            "shrink-0 snap-start",
-                                            if compact.get() { "w-28" } else { "w-36" },
-                                        )
-                                    }>
+                                    <ScrollRowItem class=Signal::derive(move || {
+                                        if compact.get() { "w-28" } else { "w-36" }.to_owned()
+                                    })>
                                         <BrowseCard
                                             source_id=source_id.get_value()
                                             item=item
                                             compact_title=None
                                         />
-                                    </div>
+                                    </ScrollRowItem>
                                 }
                             })
                             .collect_view()}

@@ -1,9 +1,6 @@
 use crate::components::nc::button::Button;
 use crate::components::nc::button::ButtonSize;
 use crate::components::nc::button::ButtonVariant;
-use leptos::either::Either;
-use leptos::ev;
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::dialog::DialogContentRoot;
 use nocomponents::primitives::dialog::DialogPart;
@@ -13,6 +10,9 @@ use nocomponents::primitives::dialog::DialogTriggerRoot;
 use nocomponents::primitives::dialog::use_dialog;
 use nocomponents::primitives::dialog::use_dialog_label_id;
 use nocomponents::utils::controllable::forward;
+use leptos::either::Either;
+use leptos::ev;
+use leptos::prelude::*;
 
 #[allow(unused_imports)]
 pub use nocomponents::utils::types::TriggerRender;

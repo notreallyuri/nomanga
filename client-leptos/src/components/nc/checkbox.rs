@@ -1,11 +1,11 @@
 use crate::icons::nc::check::Check;
 use crate::icons::nc::minus::Minus;
-use leptos::ev;
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::checkbox::CheckboxRoot;
 use nocomponents::utils::controllable::forward;
 use nocomponents::utils::icon::IconSlot;
+use leptos::ev;
+use leptos::prelude::*;
 
 #[component]
 pub fn Checkbox(

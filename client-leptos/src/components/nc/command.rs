@@ -3,7 +3,6 @@ use crate::components::nc::dialog::DialogHeader;
 use crate::components::nc::dialog::DialogPortal;
 use crate::components::nc::dialog::DialogTitle;
 use crate::icons::nc::search::Search;
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::command::CommandEmptyRoot;
 use nocomponents::primitives::command::CommandGroupLabelRoot;
@@ -17,6 +16,7 @@ use nocomponents::primitives::command::use_command_shortcut;
 use nocomponents::primitives::dialog::DialogRoot;
 use nocomponents::utils::controllable::forward;
 use nocomponents::utils::icon::IconSlot;
+use leptos::prelude::*;
 
 #[allow(unused_imports)]
 pub use nocomponents::primitives::command::CommandFilter;

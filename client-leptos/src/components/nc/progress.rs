@@ -1,7 +1,7 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::progress::ProgressIndicatorRoot;
 use nocomponents::primitives::progress::ProgressRoot;
+use leptos::prelude::*;
 
 #[component]
 pub fn Progress(

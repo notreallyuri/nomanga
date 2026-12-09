@@ -15,7 +15,7 @@ pub use filter_sheet::FilterSheet;
 pub use global_search::GlobalSearch;
 pub use homepage_sections::HomepageSections;
 pub use refresh_button::RefreshButton;
-pub use scroll_row::ScrollRow;
+pub use scroll_row::{ScrollRow, ScrollRowItem};
 pub use search_results::SearchResults;
 pub use section_view::SectionView;
 
@@ -24,10 +24,12 @@ use nomanga_core::extension::source::SourceInfo;
 use nomanga_dto::extension::{InstalledExtension, SourceWithPreference};
 use phosphor_leptos::{ARROWS_DOWN_UP, CARET_RIGHT, Icon, IconWeight, PLUS, PUSH_PIN};
 
-use crate::components::dnd::{Sortable, SortableHandle, SortableItem};
 use crate::components::nc::badge::{Badge, BadgeVariant};
 use crate::components::nc::button::{ButtonSize, ButtonVariant};
 use crate::components::nc::dropdown_menu::*;
+use crate::components::nc::sortable::{
+    Sortable, SortableHandle, SortableItem, SortableItemVariant, SortableMove, apply_move,
+};
 use crate::components::nc::tooltip::*;
 use crate::components::settings::SettingsTabs;
 use crate::components::settings::context::UISettingsContext;
@@ -119,26 +121,15 @@ pub fn SourceGrid(rows: Vec<SourceWithPreference>) -> impl IntoView {
             .collect::<Vec<_>>()
     });
 
-    let sortable = Sortable::new(
-        visible_ids,
-        Callback::new(move |order: Vec<String>| {
-            let ids: Vec<String> = installed
-                .get_untracked()
-                .into_iter()
-                .map(|row| row.info.id)
-                .collect();
-            store.set_source_order(merge_source_order(&ids, &order));
-        }),
-    );
-
-    let shown = Signal::derive(move || {
-        let rows = visible.get();
-        sortable
-            .order()
-            .get()
-            .iter()
-            .filter_map(|id| rows.iter().find(|row| row.info.id == *id).cloned())
-            .collect::<Vec<_>>()
+    let on_move = Callback::new(move |mv: SortableMove| {
+        let mut next = visible_ids.get_untracked();
+        apply_move(&mut next, &mv, |id| id.clone());
+        let ids: Vec<String> = installed
+            .get_untracked()
+            .into_iter()
+            .map(|row| row.info.id)
+            .collect();
+        store.set_source_order(merge_source_order(&ids, &next));
     });
 
     let sort_by_name = move || {
@@ -193,27 +184,36 @@ pub fn SourceGrid(rows: Vec<SourceWithPreference>) -> impl IntoView {
             </div>
         </div>
 
-        <div class="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
-            {move || {
-                shown
-                    .get()
-                    .into_iter()
-                    .map(|row| view! { <SourceCard info=row.info sortable=sortable /> })
-                    .collect_view()
-            }} <AddMoreCard />
-        </div>
+        <Sortable
+            grid=true
+            label="Sources"
+            on_move=on_move
+            class="grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3"
+        >
+            <For
+                each=move || visible.get()
+                key=|row| row.info.id.clone()
+                children=move |row| view! { <SourceCard info=row.info /> }
+            />
+            <AddMoreCard />
+        </Sortable>
     }
 }
 
 #[component]
-fn SourceCard(info: SourceInfo, sortable: Sortable) -> impl IntoView {
+fn SourceCard(info: SourceInfo) -> impl IntoView {
     let navigate = leptos_router::hooks::use_navigate();
     let href = browse_source_path(&info.id);
     let target = href.clone();
     let name = info.name.clone();
 
     view! {
-        <SortableItem sortable=sortable id=info.id.clone() class="group/card relative">
+        <SortableItem
+            value=info.id.clone()
+            label=name.clone()
+            variant=SortableItemVariant::Plain
+            class="group/card block p-0 hover:bg-transparent"
+        >
             <a
                 href=href
                 class="group flex items-center gap-3 rounded-lg border border-ink/25 bg-card py-3 pr-3 pl-8 shadow-[2px_2px_0_var(--panel-shadow)] transition-all hover:-translate-x-0.5 hover:-translate-y-0.5 hover:border-ink/50 hover:bg-muted/80 hover:shadow-[4px_4px_0_var(--panel-shadow)]"
@@ -256,10 +256,8 @@ fn SourceCard(info: SourceInfo, sortable: Sortable) -> impl IntoView {
             </a>
 
             <SortableHandle
-                sortable=sortable
-                id=info.id.clone()
                 label=format!("Reorder {name}")
-                class="absolute inset-y-0 left-1 flex w-6 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground opacity-0 outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing group-hover/card:opacity-100"
+                class="absolute inset-y-0 left-1 my-auto h-8 w-6 opacity-0 transition-opacity hover:bg-transparent focus-visible:opacity-100 group-hover/card:opacity-100"
             />
         </SortableItem>
     }

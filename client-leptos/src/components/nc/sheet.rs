@@ -2,8 +2,6 @@ use crate::components::nc::button::Button;
 use crate::components::nc::button::ButtonSize;
 use crate::components::nc::button::ButtonVariant;
 use crate::icons::nc::x::X;
-use leptos::either::Either;
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::dialog::DialogContentRoot;
 use nocomponents::primitives::dialog::DialogPart;
@@ -15,6 +13,8 @@ use nocomponents::primitives::dialog::use_dialog_label_id;
 use nocomponents::utils::controllable::forward;
 use nocomponents::utils::icon::IconSlot;
 use nocomponents::utils::types::AsClass;
+use leptos::either::Either;
+use leptos::prelude::*;
 
 #[allow(unused_imports)]
 pub use nocomponents::utils::types::Side;

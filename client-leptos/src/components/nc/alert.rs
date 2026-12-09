@@ -1,6 +1,6 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::utils::types::AsClass;
+use leptos::prelude::*;
 
 #[derive(Default, Clone, Copy, PartialEq)]
 pub enum AlertVariant {

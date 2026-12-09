@@ -1,7 +1,7 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::switch::SwitchRoot;
 use nocomponents::utils::controllable::forward;
+use leptos::prelude::*;
 
 #[component]
 pub fn Switch(

@@ -1,6 +1,6 @@
 use crate::icons::nc::icon::Icon;
-use leptos::prelude::*;
 use nocomponents::cn;
+use leptos::prelude::*;
 
 #[component]
 pub fn Minus(#[prop(optional, into)] class: Signal<String>) -> impl IntoView {

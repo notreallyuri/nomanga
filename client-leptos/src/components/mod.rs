@@ -1,5 +1,4 @@
 pub mod browse;
-pub mod dnd;
 pub mod library;
 pub mod manga;
 pub mod nav;

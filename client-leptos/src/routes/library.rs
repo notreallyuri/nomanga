@@ -1,6 +1,5 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use nocomponents::cn;
 use nocomponents::primitives::tabs::{TabsListVariants, use_tabs};
 use nocomponents::utils::types::Align;
 use nomanga_dto::library::{
@@ -9,8 +8,8 @@ use nomanga_dto::library::{
 };
 use nomanga_dto::settings::appearance::LibraryLayout;
 use phosphor_leptos::{
-    ARROW_CLOCKWISE, ARROWS_DOWN_UP, BOOKS, CHECK_CIRCLE, FOLDER_SIMPLE, Icon, IconData,
-    IconWeight, LOCK_KEY, MAGNIFYING_GLASS, ROWS, SLIDERS_HORIZONTAL, SQUARES_FOUR, TRASH, X,
+    ARROW_CLOCKWISE, ARROWS_DOWN_UP, BOOKS, CHECK_CIRCLE, FOLDER_SIMPLE, Icon, IconWeight,
+    LOCK_KEY, MAGNIFYING_GLASS, ROWS, SLIDERS_HORIZONTAL, SQUARES_FOUR, TRASH, X,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -32,6 +31,8 @@ use crate::components::nc::progress::Progress;
 use crate::components::nc::select::*;
 use crate::components::nc::switch::Switch;
 use crate::components::nc::tabs::{Tabs, TabsList, TabsTrigger};
+use crate::components::nc::toggle::{ToggleSize, ToggleVariant};
+use crate::components::nc::toggle_group::{ToggleGroup, ToggleGroupItem, ToggleGroupType};
 use crate::services::category_lock::CategoryLock;
 use crate::services::debug::LibraryLock;
 use crate::services::library::{Library, list_library};
@@ -75,12 +76,75 @@ enum QuickFilter {
     Completed,
 }
 
-const QUICK_FILTERS: [(QuickFilter, &str); 4] = [
-    (QuickFilter::All, "All"),
-    (QuickFilter::Unread, "Unread"),
-    (QuickFilter::Started, "Started"),
-    (QuickFilter::Completed, "Completed"),
+const QUICK_FILTERS: [(QuickFilter, &str, &str); 4] = [
+    (QuickFilter::All, "all", "All"),
+    (QuickFilter::Unread, "unread", "Unread"),
+    (QuickFilter::Started, "started", "Started"),
+    (QuickFilter::Completed, "completed", "Completed"),
 ];
+
+fn layout_key(layout: LibraryLayout) -> &'static str {
+    if layout == LibraryLayout::List {
+        "list"
+    } else {
+        "grid"
+    }
+}
+
+fn layout_from_key(key: &str) -> LibraryLayout {
+    if key == "list" {
+        LibraryLayout::List
+    } else {
+        LibraryLayout::Grid
+    }
+}
+
+fn quick_key(filter: QuickFilter) -> &'static str {
+    QUICK_FILTERS
+        .iter()
+        .find(|(candidate, _, _)| *candidate == filter)
+        .map_or("all", |(_, key, _)| *key)
+}
+
+fn quick_from_key(key: &str) -> QuickFilter {
+    QUICK_FILTERS
+        .iter()
+        .find(|(_, candidate, _)| *candidate == key)
+        .map_or(QuickFilter::All, |(filter, _, _)| *filter)
+}
+
+fn single_group_binding<T: Clone + PartialEq + Send + Sync + 'static>(
+    current: Signal<T>,
+    key_of: fn(T) -> &'static str,
+    from_key: fn(&str) -> T,
+    apply: impl Fn(T) + Send + Sync + 'static,
+) -> (RwSignal<Vec<String>>, Callback<Vec<String>>) {
+    let selected = RwSignal::new(vec![key_of(current.get_untracked()).to_owned()]);
+
+    Effect::new(move |_| {
+        let want = vec![key_of(current.get()).to_owned()];
+        if selected.get_untracked() != want {
+            selected.set(want);
+        }
+    });
+
+    let on_change = Callback::new(move |next: Vec<String>| match next.first() {
+        Some(key) => {
+            let parsed = from_key(key);
+            if parsed != current.get_untracked() {
+                apply(parsed);
+            }
+        }
+        None => {
+            let keep = vec![key_of(current.get_untracked()).to_owned()];
+            if selected.get_untracked() != keep {
+                selected.set(keep);
+            }
+        }
+    });
+
+    (selected, on_change)
+}
 
 fn key_of(item: &LibraryItem) -> String {
     format!("{}/{}", item.source_id, item.manga_id)
@@ -422,6 +486,19 @@ pub fn LibraryPage() -> impl IntoView {
     let refreshing = library.refreshing;
     let percent = library.percent();
 
+    let (layout_group, on_layout_group) = single_group_binding(
+        Signal::derive(move || layout.get()),
+        layout_key,
+        layout_from_key,
+        move |next| layout.set(next),
+    );
+    let (quick_group, on_quick_group) = single_group_binding(
+        Signal::derive(move || quick.get()),
+        quick_key,
+        quick_from_key,
+        move |next| quick.set(next),
+    );
+
     view! {
         <div class="relative isolate flex h-full flex-col overflow-hidden">
             <div
@@ -562,28 +639,29 @@ pub fn LibraryPage() -> impl IntoView {
                                     <span class="font-medium text-muted-foreground text-xs">
                                         "Layout"
                                     </span>
-                                    <div class="flex gap-1">
-                                        <LayoutButton
-                                            active=Signal::derive(move || {
-                                                layout.get() != LibraryLayout::List
-                                            })
-                                            icon=SQUARES_FOUR
-                                            label="Grid"
-                                            on_click=Callback::new(move |_| {
-                                                layout.set(LibraryLayout::Grid)
-                                            })
-                                        />
-                                        <LayoutButton
-                                            active=Signal::derive(move || {
-                                                layout.get() == LibraryLayout::List
-                                            })
-                                            icon=ROWS
-                                            label="List"
-                                            on_click=Callback::new(move |_| {
-                                                layout.set(LibraryLayout::List)
-                                            })
-                                        />
-                                    </div>
+                                    <ToggleGroup
+                                        kind=ToggleGroupType::Single
+                                        variant=ToggleVariant::Outline
+                                        size=ToggleSize::Sm
+                                        class="w-full"
+                                        value=layout_group
+                                        on_value_change=on_layout_group
+                                    >
+                                        <ToggleGroupItem
+                                            value="grid"
+                                            class="flex-1 text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:text-foreground"
+                                        >
+                                            <Icon icon=SQUARES_FOUR />
+                                            "Grid"
+                                        </ToggleGroupItem>
+                                        <ToggleGroupItem
+                                            value="list"
+                                            class="flex-1 text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:text-foreground"
+                                        >
+                                            <Icon icon=ROWS />
+                                            "List"
+                                        </ToggleGroupItem>
+                                    </ToggleGroup>
                                 </div>
 
                                 <div class="flex items-center justify-between gap-2">
@@ -596,31 +674,27 @@ pub fn LibraryPage() -> impl IntoView {
                 </div>
             </div>
 
-            <div class="no-scrollbar flex gap-1.5 overflow-x-auto px-6 pt-2.5 pb-1">
-                {QUICK_FILTERS
-                    .iter()
-                    .map(|(value, label)| {
-                        let value = *value;
-                        view! {
-                            <button
-                                type="button"
-                                class=move || {
-                                    cn!(
-                                        "shrink-0 rounded-full border px-3 py-1 font-medium text-xs transition-colors",
-                                        if quick.get() == value {
-                                            "border-primary bg-primary text-primary-foreground"
-                                        } else {
-                                            "border-border text-muted-foreground hover:bg-muted"
-                                        },
-                                    )
-                                }
-                                on:click=move |_| quick.set(value)
-                            >
-                                {*label}
-                            </button>
-                        }
-                    })
-                    .collect_view()}
+            <div class="no-scrollbar flex overflow-x-auto px-6 pt-2.5 pb-1">
+                <ToggleGroup
+                    kind=ToggleGroupType::Single
+                    class="gap-1.5"
+                    value=quick_group
+                    on_value_change=on_quick_group
+                >
+                    {QUICK_FILTERS
+                        .iter()
+                        .map(|(_, value, label)| {
+                            view! {
+                                <ToggleGroupItem
+                                    value=*value
+                                    class="h-auto shrink-0 rounded-full! border border-border px-3 py-1 font-medium text-xs text-muted-foreground data-[state=off]:hover:bg-muted data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                                >
+                                    {*label}
+                                </ToggleGroupItem>
+                            }
+                        })
+                        .collect_view()}
+                </ToggleGroup>
             </div>
 
             <Show when=move || library.progress.with(Option::is_some)>
@@ -955,34 +1029,6 @@ fn SortSelect(sort: RwSignal<CategorySort>) -> impl IntoView {
                 </SelectContent>
             </SelectPortal>
         </Select>
-    }
-}
-
-#[component]
-fn LayoutButton(
-    #[prop(into)] active: Signal<bool>,
-    icon: IconData,
-    #[prop(into)] label: String,
-    on_click: Callback<()>,
-) -> impl IntoView {
-    view! {
-        <button
-            type="button"
-            class=move || {
-                cn!(
-                    "flex flex-1 items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 font-medium text-xs transition-colors",
-                    if active.get() {
-                        "border-primary bg-primary/10 text-foreground"
-                    } else {
-                        "border-border text-muted-foreground hover:bg-muted"
-                    },
-                )
-            }
-            on:click=move |_| on_click.run(())
-        >
-            <Icon icon=icon />
-            {label}
-        </button>
     }
 }
 

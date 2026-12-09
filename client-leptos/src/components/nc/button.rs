@@ -1,13 +1,13 @@
+use nocomponents::utils::controllable::forward;
 use nocomponents::cn;
 use nocomponents::primitives::button::ButtonRoot;
-use nocomponents::utils::controllable::forward;
 use nocomponents::utils::types::AsClass;
 
+#[allow(unused_imports)]
+pub use nocomponents::primitives::button::ButtonType;
 use leptos::ev;
 use leptos::prelude::*;
 use nocomponents::deps::leptos_node_ref::AnyNodeRef;
-#[allow(unused_imports)]
-pub use nocomponents::primitives::button::ButtonType;
 
 #[allow(unused_imports)]
 pub use nocomponents::utils::types::StyledRender;

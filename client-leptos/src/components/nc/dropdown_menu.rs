@@ -5,11 +5,7 @@ use crate::icons::nc::check::Check;
 use crate::icons::nc::chevron::ChevronRight;
 use crate::icons::nc::circle::Circle;
 use crate::icons::nc::x::X;
-use leptos::either::Either;
-use leptos::ev;
-use leptos::prelude::*;
 use nocomponents::cn;
-use nocomponents::deps::leptos_node_ref::AnyNodeRef;
 use nocomponents::primitives::dropdown_menu::DropdownMenuCheckboxItemRoot;
 use nocomponents::primitives::dropdown_menu::DropdownMenuContentRoot;
 use nocomponents::primitives::dropdown_menu::DropdownMenuGroupRoot;
@@ -27,6 +23,10 @@ use nocomponents::utils::controllable::forward;
 use nocomponents::utils::icon::IconSlot;
 use nocomponents::utils::icon::slot_view;
 use nocomponents::utils::types::StyledRender;
+use leptos::either::Either;
+use leptos::ev;
+use leptos::prelude::*;
+use nocomponents::deps::leptos_node_ref::AnyNodeRef;
 
 #[allow(unused_imports)]
 pub use nocomponents::primitives::dropdown_menu::DropdownMenuItemVariant;

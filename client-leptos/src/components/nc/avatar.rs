@@ -1,8 +1,8 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::avatar::AvatarFallbackRoot;
 use nocomponents::primitives::avatar::AvatarImageRoot;
 use nocomponents::primitives::avatar::AvatarRoot;
+use leptos::prelude::*;
 
 #[derive(Default, Clone, Copy, PartialEq)]
 pub enum AvatarSize {

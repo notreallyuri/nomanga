@@ -1,6 +1,6 @@
-use leptos::prelude::*;
 use nocomponents::cn;
 use nocomponents::primitives::separator::SeparatorRoot;
+use leptos::prelude::*;
 
 #[allow(unused_imports)]
 pub use nocomponents::utils::types::Orientation;
