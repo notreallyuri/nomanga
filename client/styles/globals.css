@@ -558,12 +558,6 @@
 :root[data-accent="blue"] { --nc-accent: var(--ac-blue); }
 :root[data-accent="lavender"] { --nc-accent: var(--ac-lavender); }
 
-@property --titlebar-h {
-  syntax: "<length>";
-  inherits: true;
-  initial-value: 2.5rem;
-}
-
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -575,30 +569,6 @@
 
   :root {
     --titlebar-h: 2.5rem;
-  }
-
-  :root[data-titlebar-autohide] {
-    transition: --titlebar-h 150ms ease-out;
-  }
-
-  /* Collapsed to the frame's own gap until the pointer (or keyboard focus) reaches the
-     bar. The delay sits on the collapsing side only, so passing over the strip
-     does not flicker it shut. */
-  :root[data-titlebar-autohide]:not([data-titlebar-hidden]):not(:has([data-titlebar]:hover, [data-titlebar] :focus-visible)) {
-    --titlebar-h: 0.5rem;
-    transition: --titlebar-h 150ms ease-in 300ms;
-  }
-
-  [data-titlebar] > * {
-    transition: opacity 150ms ease-out;
-  }
-
-  :root[data-titlebar-autohide]:not([data-titlebar-hidden]):not(:has([data-titlebar]:hover, [data-titlebar] :focus-visible))
-    [data-titlebar]
-    > * {
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 100ms ease-in 300ms;
   }
 
   :root[data-titlebar-hidden] {
@@ -667,6 +637,30 @@
   border: 1px solid color-mix(in oklch, var(--ink) 28%, transparent);
   background: var(--card);
   box-shadow: 3px 3px 0 var(--panel-shadow);
+}
+
+/* The bar keeps its height: the shell body slides up over its empty right half
+   until the pointer (or keyboard focus) reaches the bar. Unlayered so it beats the
+   layout utilities, and animated on margin-top so no custom-property transition
+   is needed. The delay sits on the collapsing side only, so passing over the
+   strip does not flicker it shut. With the sidebar on its icon rail the brand
+   would spill over the content, so the bar stays open there. */
+:root[data-titlebar-autohide] [data-shell-body] {
+  transition: margin-top 150ms ease-out;
+}
+
+@media (min-width: 48rem) {
+  :root[data-titlebar-autohide]:not([data-titlebar-hidden]):not(
+      :has(
+        [data-titlebar]:hover,
+        [data-titlebar] :focus-visible,
+        [data-slot="sidebar"][data-state="collapsed"]
+      )
+    )
+    [data-shell-body] {
+    margin-top: calc(0.625rem - var(--titlebar-h));
+    transition: margin-top 150ms ease-in 300ms;
+  }
 }
 
 .manga-inset-frame {

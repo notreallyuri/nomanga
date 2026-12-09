@@ -94,7 +94,7 @@ pub fn Titlebar(
             <div
                 data-tauri-drag-region=""
                 data-titlebar=""
-                class="flex h-(--titlebar-h) shrink-0 select-none items-center overflow-hidden bg-sidebar text-sidebar-foreground/80"
+                class="flex h-(--titlebar-h) shrink-0 select-none items-center bg-sidebar text-sidebar-foreground/80"
             >
                 <Show when=move || !controls.get().left.is_empty()>
                     <div class="flex h-full shrink-0">
@@ -108,7 +108,7 @@ pub fn Titlebar(
 
                 <div
                     data-tauri-drag-region=""
-                    class=move || cn!("flex items-center gap-2", brand_pad())
+                    class=move || cn!("relative z-20 flex items-center gap-2", brand_pad())
                 >
                     <span
                         data-tauri-drag-region=""
