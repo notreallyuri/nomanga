@@ -4,16 +4,47 @@ use phosphor_leptos::{CARET_DOWN, IMAGE, Icon, TRASH};
 
 use crate::components::nc::button::{Button, ButtonSize, ButtonVariant};
 use crate::components::nc::skeleton::Skeleton;
+use crate::components::settings::components::{SettingGroup, SettingSelect};
 use crate::services::cache::format_bytes;
 use crate::services::downloads::Downloads;
 use crate::services::image::source_image_url;
+use crate::services::settings::SettingsStore;
+
+const CONCURRENCY_OPTIONS: [(&str, &str); 4] = [
+    ("1", "1 chapter"),
+    ("2", "2 chapters"),
+    ("3", "3 chapters"),
+    ("4", "4 chapters"),
+];
+
+fn concurrency_key(count: u32) -> &'static str {
+    CONCURRENCY_OPTIONS
+        .iter()
+        .find(|(key, _)| key.parse() == Ok(count))
+        .map(|(key, _)| *key)
+        .unwrap_or("2")
+}
 
 #[component]
 pub fn DownloadsSection() -> impl IntoView {
     let downloads = Downloads::expect();
     downloads.ensure_loaded();
+    let store = SettingsStore::expect();
 
     view! {
+        <SettingGroup title="Queue">
+            <SettingSelect
+                label="Simultaneous chapters"
+                description="How many chapters download at once. A single source never runs more than two, and a lower number is gentler on the site."
+                value=store
+                    .bind_text(
+                        |s| concurrency_key(s.system.concurrent_downloads),
+                        |s, v| s.system.concurrent_downloads = v.parse().unwrap_or(2),
+                    )
+                options=CONCURRENCY_OPTIONS.to_vec()
+            />
+        </SettingGroup>
+
         {move || match (downloads.items.get(), downloads.error.get()) {
             (_, Some(err)) => view! { <p class="text-destructive text-sm">{err}</p> }.into_any(),
             (None, _) => {
