@@ -558,6 +558,12 @@
 :root[data-accent="blue"] { --nc-accent: var(--ac-blue); }
 :root[data-accent="lavender"] { --nc-accent: var(--ac-lavender); }
 
+@property --titlebar-h {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 2.5rem;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -569,6 +575,30 @@
 
   :root {
     --titlebar-h: 2.5rem;
+  }
+
+  :root[data-titlebar-autohide] {
+    transition: --titlebar-h 150ms ease-out;
+  }
+
+  /* Collapsed to the frame's own gap until the pointer (or keyboard focus) reaches the
+     bar. The delay sits on the collapsing side only, so passing over the strip
+     does not flicker it shut. */
+  :root[data-titlebar-autohide]:not([data-titlebar-hidden]):not(:has([data-titlebar]:hover, [data-titlebar] :focus-visible)) {
+    --titlebar-h: 0.5rem;
+    transition: --titlebar-h 150ms ease-in 300ms;
+  }
+
+  [data-titlebar] > * {
+    transition: opacity 150ms ease-out;
+  }
+
+  :root[data-titlebar-autohide]:not([data-titlebar-hidden]):not(:has([data-titlebar]:hover, [data-titlebar] :focus-visible))
+    [data-titlebar]
+    > * {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 100ms ease-in 300ms;
   }
 
   :root[data-titlebar-hidden] {

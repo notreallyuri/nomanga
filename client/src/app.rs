@@ -65,7 +65,7 @@ fn AppShell() -> impl IntoView {
             collapsible=SidebarCollapsible::Icon
             class="h-svh flex-col overflow-hidden bg-sidebar"
         >
-            <Titlebar with_sidebar_toggle=true />
+            <Titlebar with_sidebar_toggle=true auto_hide=true />
             <div class="flex min-h-0 flex-1 overflow-hidden">
                 <AppSidebar />
                 <SidebarInset class="manga-inset-frame min-w-0 overflow-hidden">

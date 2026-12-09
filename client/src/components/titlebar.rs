@@ -22,7 +22,10 @@ fn modifier_key() -> &'static str {
 }
 
 #[component]
-pub fn Titlebar(#[prop(optional)] with_sidebar_toggle: bool) -> impl IntoView {
+pub fn Titlebar(
+    #[prop(optional)] with_sidebar_toggle: bool,
+    #[prop(optional)] auto_hide: bool,
+) -> impl IntoView {
     let controls = RwSignal::new(WindowControlsLayout {
         native_left_inset: is_mac(),
         ..Default::default()
@@ -58,6 +61,23 @@ pub fn Titlebar(#[prop(optional)] with_sidebar_toggle: bool) -> impl IntoView {
         });
     });
 
+    Effect::new(move |_| {
+        let layout = controls.get();
+        let collapsible = auto_hide
+            && !layout.native_left_inset
+            && layout.left.is_empty()
+            && layout.right.is_empty();
+        let _ = document()
+            .document_element()
+            .map(|root| root.toggle_attribute_with_force("data-titlebar-autohide", collapsible));
+    });
+
+    on_cleanup(|| {
+        if let Some(root) = document().document_element() {
+            let _ = root.remove_attribute("data-titlebar-autohide");
+        }
+    });
+
     let brand_pad = move || {
         let layout = controls.get();
         if layout.native_left_inset {
@@ -73,7 +93,8 @@ pub fn Titlebar(#[prop(optional)] with_sidebar_toggle: bool) -> impl IntoView {
         <Show when=move || !is_fullscreen.get()>
             <div
                 data-tauri-drag-region=""
-                class="flex h-(--titlebar-h) shrink-0 select-none items-center bg-sidebar text-sidebar-foreground/80"
+                data-titlebar=""
+                class="flex h-(--titlebar-h) shrink-0 select-none items-center overflow-hidden bg-sidebar text-sidebar-foreground/80"
             >
                 <Show when=move || !controls.get().left.is_empty()>
                     <div class="flex h-full shrink-0">
