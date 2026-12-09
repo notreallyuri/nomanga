@@ -114,11 +114,13 @@ jobs:
       - name: Install the Tauri CLI
         run: cargo binstall tauri-cli --version "^2" --no-confirm --locked
 
-      # Built on its own first because trunk truncates cargo's stderr: when the
-      # wasm build fails inside beforeBuildCommand the actual error is lost.
-      # trunk then finds it already built.
-      - name: Build the UI (wasm)
-        run: cargo build --target wasm32-unknown-unknown --release -p nomanga-client-ui --bin nomanga-client-ui
+      # Built here rather than through tauri.conf.json's beforeBuildCommand: run
+      # by `cargo tauri build --target universal-apple-darwin`, trunk's wasm
+      # build failed on macOS within seconds with its error truncated, while
+      # the same build run directly succeeded. The Nix flake does the same.
+      - name: Build the UI
+        run: trunk build --release
+        working-directory: client
 
       # Only the Windows and macOS configs turn on updater artifacts, so the
       # Linux leg builds without a key; the variables are harmless there.
@@ -131,7 +133,7 @@ jobs:
             export TAURI_SIGNING_PRIVATE_KEY="$(printf '%s' "$SIGNING_KEY" | tr -d '\r\n')"
           fi
           export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(printf '%s' "$SIGNING_KEY_PASSWORD" | tr -d '\r\n')"
-          cargo tauri build ${{ matrix.args }}
+          cargo tauri build --config '{"build":{"beforeBuildCommand":""}}' ${{ matrix.args }}
         working-directory: client
         env:
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
