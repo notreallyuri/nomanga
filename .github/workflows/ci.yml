@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  SQLX_OFFLINE: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: swatinem/rust-cache@v2
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libsqlite3-dev libzstd-dev
+
+      - name: Test core, dto, host, and services
+        run: cargo test -p nomanga-core -p nomanga-dto -p nomanga-host -p nomanga-services
+
+      - name: Check dto TypeScript bindings feature
+        run: cargo check -p nomanga-dto --features typescript
+
+      - name: Check CLI
+        run: cargo check -p nomanga-cli
+
+      - name: Check Leptos UI (wasm32)
+        run: cargo check -p client-leptos-ui --target wasm32-unknown-unknown
+
+  docs:
+    name: The documentation site
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: pnpm, at the version docs/package.json pins
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: docs/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: docs/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+
+      - name: No hand-written absolute URLs, which skip the deployed basePath
+        run: |
+          if grep -rnE '(<a[^>]+href|<(img|Image|video|source|link)[^>]+(src|href)|url\()="/[^/]' src; then
+            echo
+            echo "A path written by hand does not get the /nomanga prefix the deployed"
+            echo "site is served under. Links go through next/link, which adds it;"
+            echo "images are imported as modules, which the bundler rewrites."
+            exit 1
+          fi
+
+      - name: Build the static export, which typechecks it too
+        run: pnpm build
+
+      - name: Links, anchors, routes and MDX braces all resolve
+        working-directory: .
+        run: python3 scripts/check_links.py
+
+      - name: Keep the export for the deploy job
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/out
+
+  deploy:
+    name: Publish to Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: docs
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4
