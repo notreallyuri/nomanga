@@ -8,29 +8,25 @@ What stands between `release-prep` and tagging `v0.1.0`. The client port and
 the React removal are done (see *Done → Client*); everything left is either a
 credential only the owner can make or a pipeline that has never run.
 
-- [ ] Self-update signing. The code is in (see *App self-update* below); it
-  cannot work until:
-  - `cargo tauri signer generate -w ~/.tauri/nomanga.key` is run — never commit
-    the key;
-  - its public half replaces `REPLACE_WITH_PUBLIC_KEY_FROM_cargo_tauri_signer_generate`
-    in `client/src-tauri/tauri.conf.json`;
-  - `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` exist as
-    GitHub secrets.
-- [ ] Dry-run `.github/workflows/build.yml` via `workflow_dispatch` before the
-  first tag. It was rewritten for the Leptos client (trunk +
-  `cargo tauri build`, no pnpm) and gained an `update-manifest` job that
-  assembles `latest.json`; none of it has run. Most likely to need a fix: the
-  manifest job expects exactly one `*-setup.exe.sig` and one `*.app.tar.gz.sig`
-  and runs `gh release download` against the draft.
-  Also slow: `cargo install tauri-cli` compiles from source on every run —
-  replace it with a prebuilt (`taiki-e/install-action` if it carries it, or a
-  cached binary).
-- [ ] Build the Arch package once from a clean clone. `PKGBUILD` now uses
-  `trunk` + `cargo tauri build --no-bundle`; trunk downloads tailwind,
-  wasm-bindgen and wasm-opt during `build()`, so it needs network there.
-- [ ] Manual pass of the app on Windows and macOS. The self-update path has
-  only ever been compiled on Linux with the cfg flipped by hand; it has never
-  compiled for, let alone run on, its real targets.
+- [ ] Exercise `update-manifest` with a throwaway pre-release tag (e.g.
+  `v0.1.0-rc.1`). The manual run (2026-12-09, run 48356597916) built and signed
+  all three platforms — both `.sig` files verify against the pubkey with
+  minisign — but `create-release`, the release upload and `update-manifest`
+  only run on a `v*` tag, so `latest.json` has never been generated. It expects
+  exactly one `*-setup.exe.sig` and one `*.app.tar.gz.sig`, which matches what
+  the run produced.
+- [ ] Speed up `build.yml`: `cargo install tauri-cli` compiles from source on
+  every run (~9 min of the 44-min macOS leg). Use a prebuilt binary.
+- [ ] Find why the first macOS run died inside trunk with no error. trunk
+  truncates cargo's stderr; the wasm UI is now built in its own step so a
+  repeat shows the real error. It did not repeat on the second run.
+- [ ] Manual pass of the app on Windows and macOS. The self-update path now
+  compiles on its real targets (CI, 2026-12-09) but has never run. Installers
+  from the manual run are build artifacts, not a release.
+- [ ] Run the Arch package on a real Arch install. It builds, installs and
+  resolves every library in an `archlinux:base-devel` container (2026-12-09,
+  after the `pkgver()` fallback and `!lto` fixes), but a container has no
+  display, so nothing has launched it.
 - [ ] Guard in `build.yml` that the `v*` tag matches `tauri.conf.json`'s
   `version`. `check()` compares against that field, so tagging `v0.2.0` with the
   config left at `0.1.0` publishes a manifest nobody upgrades to.
