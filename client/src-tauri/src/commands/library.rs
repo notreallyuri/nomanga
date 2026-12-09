@@ -13,19 +13,23 @@ use sqlx::SqlitePool;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use tauri::State;
-use tauri_specta::Event;
 pub use nomanga_dto::library::{RefreshFailure, RefreshSummary};
 
 
 
 #[tauri::command]
-#[specta::specta]
 pub async fn refresh_library(
     state: State<'_, AppState>,
     app: tauri::AppHandle,
     scope: RefreshScope,
     force: bool,
 ) -> CommandResult<RefreshSummary> {
+    let Ok(_guard) = state.refresh_lock.try_lock() else {
+        return Err(CommandError::Internal {
+            message: "a library refresh is already in progress".to_owned(),
+        });
+    };
+
     run_refresh(
         &state.pool,
         &state.registry,
@@ -33,12 +37,12 @@ pub async fn refresh_library(
         scope,
         force,
         &state.refresh_cancel,
+        &_guard,
     )
     .await
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn cancel_library_refresh(state: State<'_, AppState>) -> CommandResult<()> {
     state.refresh_cancel.store(true, Ordering::Relaxed);
 
@@ -52,6 +56,9 @@ pub async fn run_refresh(
     scope: RefreshScope,
     force: bool,
     cancel: &Arc<AtomicBool>,
+    // Proof the caller holds `AppState::refresh_lock`: the cancel flag and the
+    // progress events are shared, so two runs must never overlap.
+    _guard: &tokio::sync::MutexGuard<'_, ()>,
 ) -> CommandResult<RefreshSummary> {
     // Cleared here rather than after the loop so a cancel raised once the
     // previous run had already ended cannot carry into this one.
@@ -59,6 +66,37 @@ pub async fn run_refresh(
 
     let targets = library::entries_to_refresh(pool, &scope, force).await?;
     let total = targets.len() as u32;
+
+    // Terminal event however the run ends. Listeners treat `done == total` as
+    // "the run is over" and clear their progress on it, so a cancelled or
+    // failed run has to send one too or the UI would sit on a bar that never
+    // finishes. What actually happened is carried by the summary, not by the
+    // counts.
+    struct ProgressFinishGuard {
+        app: tauri::AppHandle,
+        total: u32,
+    }
+
+    impl Drop for ProgressFinishGuard {
+        fn drop(&mut self) {
+            let payload = LibraryRefreshProgress {
+                done: self.total,
+                total: self.total,
+                current_title: String::new(),
+            };
+            tauri::Emitter::emit(
+                &self.app,
+                crate::commands::LIBRARY_REFRESH_PROGRESS,
+                &payload,
+            )
+            .ok();
+        }
+    }
+
+    let _finish = ProgressFinishGuard {
+        app: app.clone(),
+        total,
+    };
 
     let mut checked = 0u32;
     let mut new_chapters = 0u32;
@@ -73,17 +111,17 @@ pub async fn run_refresh(
             break;
         }
 
-        LibraryRefreshProgress {
+        let payload = LibraryRefreshProgress {
             done: index as u32,
             total,
             current_title: target.title.clone(),
-        }
-        .emit(app)
-        .ok();
+        };
+        tauri::Emitter::emit(app, crate::commands::LIBRARY_REFRESH_PROGRESS, &payload).ok();
 
         // A source that will not resolve -- an extension uninstalled since the
         // entry was saved, or one that failed to compile this session -- is this
-        // entry's problem, not the run's.
+        // entry's problem, not the run's. Propagating here aborted the whole
+        // check on the first such entry and left everything after it unchecked.
         let handle = {
             let registry = registry.read()?;
             match registry.source(&target.source_id) {
@@ -112,8 +150,9 @@ pub async fn run_refresh(
             message: format!("task panicked: {e}"),
         })?;
 
-        // A single flaky source shouldn't abort the whole run, but its error is
-        // carried out in the summary so the caller can say what went unchecked.
+        // A single flaky source shouldn't abort the whole run, but it should not
+        // vanish either: the error is carried out in the summary so the caller
+        // can say which entries went unchecked and why.
         match fetched {
             Ok(chapters) => {
                 new_chapters +=
@@ -121,8 +160,10 @@ pub async fn run_refresh(
                         .await?;
                 checked += 1;
 
-                // Only a real check is stamped; stamping a failure would put the
-                // entry under the throttle in `entries_to_refresh`.
+                // Only a real check counts as one. Stamping a failure here would
+                // put the entry under the throttle in `entries_to_refresh`, so a
+                // source that was briefly down would be skipped for hours and
+                // its series would look up to date when nothing had read them.
                 library::mark_checked(pool, &target.source_id, &target.manga_id).await?;
             }
             Err(error) => failed.push(RefreshFailure {
@@ -134,18 +175,6 @@ pub async fn run_refresh(
         }
     }
 
-    // Terminal event either way. Listeners treat `done == total` as "the run is
-    // over" and clear their progress on it, so a cancelled run has to send one
-    // too or the UI would sit on a bar that never finishes. What actually
-    // happened is carried by the summary, not by the counts.
-    LibraryRefreshProgress {
-        done: total,
-        total,
-        current_title: String::new(),
-    }
-    .emit(app)
-    .ok();
-
     Ok(RefreshSummary {
         checked,
         new_chapters,
@@ -155,7 +184,6 @@ pub async fn run_refresh(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn library_updates(
     state: State<'_, AppState>,
     limit: u32,
@@ -166,7 +194,6 @@ pub async fn library_updates(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn clear_library_updates(state: State<'_, AppState>) -> CommandResult<()> {
     library::clear_updates(&state.pool).await?;
 
@@ -174,7 +201,6 @@ pub async fn clear_library_updates(state: State<'_, AppState>) -> CommandResult<
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn list_library(
     state: State<'_, AppState>,
     filter: CategoryFilter,
@@ -186,7 +212,6 @@ pub async fn list_library(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn add_to_library(
     state: State<'_, AppState>,
     source_id: String,
@@ -199,7 +224,6 @@ pub async fn add_to_library(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn add_listing_to_library(
     state: State<'_, AppState>,
     source_id: String,
@@ -211,7 +235,6 @@ pub async fn add_listing_to_library(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn add_manga_to_library(
     state: State<'_, AppState>,
     source_id: String,
@@ -224,7 +247,6 @@ pub async fn add_manga_to_library(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn cache_entry_chapters(
     state: State<'_, AppState>,
     source_id: String,
@@ -261,7 +283,6 @@ pub async fn cache_entry_chapters(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn remove_from_library(
     state: State<'_, AppState>,
     source_id: String,
@@ -273,7 +294,6 @@ pub async fn remove_from_library(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn is_in_library(
     state: State<'_, AppState>,
     source_id: String,
@@ -285,7 +305,6 @@ pub async fn is_in_library(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn list_categories(state: State<'_, AppState>) -> CommandResult<Vec<Category>> {
     let res = library::list_categories(&state.pool).await?;
 
@@ -293,7 +312,6 @@ pub async fn list_categories(state: State<'_, AppState>) -> CommandResult<Vec<Ca
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn library_lock_is_set(state: State<'_, AppState>) -> CommandResult<bool> {
     let res = library::lock::has_password(&state.pool).await?;
 
@@ -301,7 +319,6 @@ pub async fn library_lock_is_set(state: State<'_, AppState>) -> CommandResult<bo
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn verify_library_password(
     state: State<'_, AppState>,
     password: String,
@@ -312,7 +329,6 @@ pub async fn verify_library_password(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_library_password(
     state: State<'_, AppState>,
     current: Option<String>,
@@ -324,7 +340,6 @@ pub async fn set_library_password(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn clear_library_lock(state: State<'_, AppState>) -> CommandResult<()> {
     library::lock::clear_password(&state.pool).await?;
 
@@ -332,7 +347,6 @@ pub async fn clear_library_lock(state: State<'_, AppState>) -> CommandResult<()>
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn create_category(state: State<'_, AppState>, name: String) -> CommandResult<Category> {
     let res = library::create_category(&state.pool, &name).await?;
 
@@ -340,7 +354,6 @@ pub async fn create_category(state: State<'_, AppState>, name: String) -> Comman
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn rename_category(
     state: State<'_, AppState>,
     category_id: String,
@@ -352,7 +365,6 @@ pub async fn rename_category(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn update_category_options(
     state: State<'_, AppState>,
     category_id: String,
@@ -364,7 +376,6 @@ pub async fn update_category_options(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn delete_category(state: State<'_, AppState>, category_id: String) -> CommandResult<()> {
     library::delete_category(&state.pool, &category_id).await?;
 
@@ -372,7 +383,6 @@ pub async fn delete_category(state: State<'_, AppState>, category_id: String) ->
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn reorder_categories(
     state: State<'_, AppState>,
     category_ids: Vec<String>,
@@ -385,7 +395,6 @@ pub async fn reorder_categories(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn categories_for_entry(
     state: State<'_, AppState>,
     source_id: String,
@@ -397,7 +406,6 @@ pub async fn categories_for_entry(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn bulk_category_counts(
     state: State<'_, AppState>,
     entries: Vec<EntryRef>,
@@ -408,7 +416,6 @@ pub async fn bulk_category_counts(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn bulk_update_categories(
     state: State<'_, AppState>,
     entries: Vec<EntryRef>,
@@ -424,7 +431,6 @@ pub async fn bulk_update_categories(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_entry_categories(
     state: State<'_, AppState>,
     source_id: String,

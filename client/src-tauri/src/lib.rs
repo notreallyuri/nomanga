@@ -12,11 +12,13 @@ pub mod downloads;
 pub mod error;
 pub mod image_proxy;
 pub mod memory;
+pub mod net;
 pub mod transport;
 
 pub struct AppState {
     pub pool: sqlx::SqlitePool,
     pub http: reqwest::Client,
+    pub proxy_http: reqwest::Client,
     pub registry: Arc<RwLock<nomanga_host::registry::Registry>>,
     pub settings: Arc<RwLock<nomanga_services::settings::Settings>>,
     pub settings_path: PathBuf,
@@ -28,15 +30,73 @@ pub struct AppState {
     pub sync_path: PathBuf,
     pub transport: nomanga_host::transport::TransportShared,
     pub refresh_cancel: Arc<std::sync::atomic::AtomicBool>,
+    pub refresh_lock: Arc<tokio::sync::Mutex<()>>,
+    pub bg_notify: Arc<tokio::sync::Notify>,
+    pub sync_op: Arc<tokio::sync::Mutex<()>>,
+    pub settings_write_lock: Arc<tokio::sync::Mutex<()>>,
+    pub challenge_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
-pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new()
-        .events(tauri_specta::collect_events![
-            commands::LibraryRefreshProgress,
-            downloads::DownloadProgress
-        ])
-        .commands(tauri_specta::collect_commands![
+
+#[cfg(all(debug_assertions, target_os = "linux"))]
+fn unquote_dev_handler_exec() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
+
+    let data_dir = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    let Some(path) = data_dir.map(|d| {
+        d.join("applications")
+            .join(format!("{stem}-handler.desktop"))
+    }) else {
+        return;
+    };
+
+    let Ok(contents) = std::fs::read_to_string(&path) else {
+        return;
+    };
+
+    let fixed = contents
+        .lines()
+        .map(|line| {
+            if line.starts_with("Exec=") {
+                line.replace('"', "")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    if fixed != contents.trim_end_matches('\n') {
+        std::fs::write(&path, format!("{fixed}\n")).ok();
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_os::init())
+        // Must stay first, and must come before deep-link: on Linux and Windows
+        // a nomanga:// link launches a fresh process with the URL in argv, so
+        // without this the running app never sees it and a second copy opens on
+        // the same database. The plugin's deep-link feature forwards that argv
+        // to the running instance as an open-url event.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_deep_link::init())
+        .register_asynchronous_uri_scheme_protocol(image_proxy::SCHEME, image_proxy::handle)
+        .invoke_handler(tauri::generate_handler![
             // library
             library::list_library,
             library::add_to_library,
@@ -144,87 +204,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::cache::image_cache_stats,
             commands::cache::clear_image_cache,
             //startup
-            startup::take_startup_warnings
+            startup::take_startup_warnings,
+            // window
+            commands::window::window_controls
         ])
-}
-
-#[cfg(all(debug_assertions, target_os = "linux"))]
-fn unquote_dev_handler_exec() {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) else {
-        return;
-    };
-
-    let data_dir = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-    let Some(path) = data_dir.map(|d| {
-        d.join("applications")
-            .join(format!("{stem}-handler.desktop"))
-    }) else {
-        return;
-    };
-
-    let Ok(contents) = std::fs::read_to_string(&path) else {
-        return;
-    };
-
-    let fixed = contents
-        .lines()
-        .map(|line| {
-            if line.starts_with("Exec=") {
-                line.replace('"', "")
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    if fixed != contents.trim_end_matches('\n') {
-        std::fs::write(&path, format!("{fixed}\n")).ok();
-    }
-}
-
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let builder = specta_builder();
-
-    // Relative to client/src-tauri, so it fails whenever the binary starts
-    // anywhere else — a nomanga:// link starts it from the browser's directory.
-    // Not worth aborting for: tests/export_bindings.rs is what regenerates the
-    // file, and such a launch exists only to forward its argv to the running
-    // instance.
-    #[cfg(debug_assertions)]
-    if let Err(e) = builder.export(
-        specta_typescript::Typescript::default(),
-        "../src/types/bindings.ts",
-    ) {
-        eprintln!("skipped exporting typescript bindings: {e}");
-    }
-
-    tauri::Builder::default()
-        .plugin(tauri_plugin_os::init())
-        // Must stay first, and must come before deep-link: on Linux and Windows
-        // a nomanga:// link launches a fresh process with the URL in argv, so
-        // without this the running app never sees it and a second copy opens on
-        // the same database. The plugin's deep-link feature forwards that argv
-        // to the running instance as an open-url event.
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_focus();
-            }
-        }))
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_deep_link::init())
-        .register_asynchronous_uri_scheme_protocol(image_proxy::SCHEME, image_proxy::handle)
-        .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
-            builder.mount_events(app);
-
             // A packaged build gets nomanga:// from its installer or .desktop
             // file; a dev build has neither, so it registers at runtime.
             #[cfg(debug_assertions)]
@@ -264,8 +248,12 @@ pub fn run() {
             let http = reqwest::Client::builder()
                 .user_agent(nomanga_core::extension::common::USER_AGENT)
                 .cookie_provider(jar.clone())
+                .connect_timeout(std::time::Duration::from_secs(15))
+                .timeout(std::time::Duration::from_secs(60))
                 .build()
                 .expect("failed to build http client");
+
+            let proxy_http = net::no_redirect_client(jar.clone());
 
             let transport = transport::shared(http.clone(), jar.clone());
 
@@ -339,6 +327,7 @@ pub fn run() {
             app.manage(AppState {
                 pool,
                 http,
+                proxy_http,
                 registry: Arc::new(RwLock::new(registry)),
                 settings: Arc::new(RwLock::new(settings)),
                 settings_path,
@@ -350,6 +339,11 @@ pub fn run() {
                 transport,
                 downloads_dir,
                 refresh_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                refresh_lock: Arc::new(tokio::sync::Mutex::new(())),
+                bg_notify: Arc::new(tokio::sync::Notify::new()),
+                sync_op: Arc::new(tokio::sync::Mutex::new(())),
+                settings_write_lock: Arc::new(tokio::sync::Mutex::new(())),
+                challenge_lock: Arc::new(tokio::sync::Mutex::new(())),
             });
 
             tauri::async_runtime::spawn(downloads::restore(handle.clone()));

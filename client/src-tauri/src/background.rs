@@ -56,21 +56,40 @@ fn read_config(app: &AppHandle) -> (Option<Duration>, bool) {
 }
 
 pub async fn run_loop(app: AppHandle) {
+    let (bg_notify, refresh_lock) = {
+        let state = app.state::<AppState>();
+        (state.bg_notify.clone(), state.refresh_lock.clone())
+    };
+
     loop {
+        // Armed before the config is read, so a settings change landing
+        // between the read and the wait still cuts the wait short.
+        let notified = bg_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+
         let (interval, _) = read_config(&app);
+        let wait = interval.unwrap_or(IDLE_POLL);
 
-        let Some(interval) = interval else {
-            tokio::time::sleep(IDLE_POLL).await;
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = &mut notified => continue,
+        }
+
+        if interval.is_none() {
             continue;
-        };
-
-        tokio::time::sleep(interval).await;
+        }
 
         // Re-read: the user may have disabled updates during the wait.
         let (interval_now, notify) = read_config(&app);
         if interval_now.is_none() {
             continue;
         }
+
+        // A manual refresh already running covers this tick.
+        let Ok(_guard) = refresh_lock.try_lock() else {
+            continue;
+        };
 
         let (pool, registry, cancel) = {
             let state = app.state::<AppState>();
@@ -85,7 +104,16 @@ pub async fn run_loop(app: AppHandle) {
         // flag is shared with the manual run on purpose: to the user there is
         // one "checking for updates" in progress, and Stop should end whichever
         // one is behind it.
-        let summary = run_refresh(&pool, &registry, &app, RefreshScope::All, false, &cancel).await;
+        let summary = run_refresh(
+            &pool,
+            &registry,
+            &app,
+            RefreshScope::All,
+            false,
+            &cancel,
+            &_guard,
+        )
+        .await;
         if let Ok(summary) = summary {
             if summary.new_chapters > 0 && notify {
                 let body = if summary.new_chapters == 1 {

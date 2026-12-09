@@ -8,6 +8,18 @@ use std::sync::{
 use std::time::Duration;
 
 const MAX_REDIRECTS: usize = 10;
+const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+const PERFORM_TIMEOUT: Duration = Duration::from_secs(90);
+
+const CROSS_ORIGIN_STRIPPED: [&str; 7] = [
+    "authorization",
+    "cookie",
+    "proxy-authorization",
+    "x-api-key",
+    "api-key",
+    "x-auth-token",
+    "host",
+];
 
 type Job = (HostRequest, Vec<String>, mpsc::Sender<HostResponse>);
 
@@ -27,7 +39,12 @@ pub fn shared(_client: reqwest::Client, jar: Arc<reqwest::cookie::Jar>) -> Trans
         while let Some((request, allowed_hosts, reply)) = rx.recv().await {
             let client = client.clone();
             tauri::async_runtime::spawn(async move {
-                let response = perform(&client, request, &allowed_hosts).await;
+                let response = tokio::time::timeout(
+                    PERFORM_TIMEOUT,
+                    perform(&client, request, &allowed_hosts),
+                )
+                .await
+                .unwrap_or_else(|_| failed("request timed out"));
                 let _ = reply.send(response);
             });
         }
@@ -76,7 +93,7 @@ async fn perform(
     loop {
         let response = match send(client, &request, current.clone()).await {
             Ok(response) => response,
-            Err(e) => return failed(&e.to_string()),
+            Err(e) => return failed(&e),
         };
 
         let status = response.status().as_u16();
@@ -112,8 +129,16 @@ async fn perform(
 
         if !same_origin(&current, &next) {
             request.headers.retain(|(key, _)| {
-                !key.eq_ignore_ascii_case("authorization") && !key.eq_ignore_ascii_case("cookie")
+                !CROSS_ORIGIN_STRIPPED
+                    .iter()
+                    .any(|stripped| key.eq_ignore_ascii_case(stripped))
             });
+        }
+
+        if current.scheme() == "https" && next.scheme() == "http" {
+            request
+                .headers
+                .retain(|(key, _)| !key.eq_ignore_ascii_case("referer"));
         }
 
         let method = request.method.to_ascii_uppercase();
@@ -140,14 +165,10 @@ async fn send(
     client: &reqwest::Client,
     request: &HostRequest,
     url: reqwest::Url,
-) -> reqwest::Result<reqwest::Response> {
-    let mut builder = match request.method.to_ascii_uppercase().as_str() {
-        "POST" => client.post(url),
-        "PUT" => client.put(url),
-        "DELETE" => client.delete(url),
-        "HEAD" => client.head(url),
-        _ => client.get(url),
-    };
+) -> Result<reqwest::Response, String> {
+    let method = reqwest::Method::from_bytes(request.method.trim().to_ascii_uppercase().as_bytes())
+        .map_err(|_| format!("invalid HTTP method {:?}", request.method))?;
+    let mut builder = client.request(method, url);
 
     for (key, value) in &request.headers {
         builder = builder.header(key, value);
@@ -156,7 +177,7 @@ async fn send(
         builder = builder.body(body.clone());
     }
 
-    builder.send().await
+    builder.send().await.map_err(|e| e.to_string())
 }
 
 async fn read(response: reqwest::Response) -> HostResponse {
@@ -167,14 +188,14 @@ async fn read(response: reqwest::Response) -> HostResponse {
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or_default().to_owned()))
         .collect();
 
-    match response.bytes().await {
+    match crate::net::read_bounded(response, MAX_RESPONSE_BYTES).await {
         Ok(body) => HostResponse {
             status,
             headers,
-            body: body.to_vec(),
+            body,
             transport_error: None,
         },
-        Err(e) => failed(&e.to_string()),
+        Err(e) => failed(&e),
     }
 }
 

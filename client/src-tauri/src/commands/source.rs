@@ -9,8 +9,11 @@ use nomanga_core::extension::filter::Filter;
 use nomanga_core::extension::query::{ChapterRef, MangaPage, MangaRef, SearchQuery, SectionRef};
 use nomanga_core::extension::rate_limit::SourceMethod;
 use nomanga_core::extension::source::SourceInfo;
+use nomanga_host::snapshot::ExtensionSnapshot;
 use nomanga_services::cache::source as source_cache;
 use tauri::State;
+
+use super::{handles_in, run_blocking};
 
 async fn call_source<T, F>(
     state: &AppState,
@@ -40,7 +43,6 @@ where
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn list_sources(state: State<'_, AppState>) -> CommandResult<Vec<SourceInfo>> {
     let registry = state.registry.read()?;
 
@@ -58,7 +60,6 @@ pub async fn list_sources(state: State<'_, AppState>) -> CommandResult<Vec<Sourc
 // compile, an offline first visit -- all of those keep the statically declared
 // filters working instead of leaving the sheet empty.
 #[tauri::command]
-#[specta::specta]
 pub async fn source_filters(
     state: State<'_, AppState>,
     source_id: String,
@@ -82,12 +83,13 @@ pub async fn source_filters(
     }
 
     let fetch_id = source_id.clone();
-    let fetched =
-        tokio::task::spawn_blocking(move || handle.with_plugin(|ext| ext.filters(&fetch_id)))
-            .await
-            .map_err(|e| CommandError::Internal {
-                message: format!("task panicked: {e}"),
-            })?;
+    let fetched = tokio::task::spawn_blocking(move || {
+        handle.throttled(SourceMethod::Search, |ext| ext.filters(&fetch_id))
+    })
+    .await
+    .map_err(|e| CommandError::Internal {
+        message: format!("task panicked: {e}"),
+    })?;
 
     match fetched {
         Ok(filters) => {
@@ -112,7 +114,6 @@ pub async fn source_filters(
 // deliberate action in the source's settings rather than folded into the browse
 // refresh, which fires far more often than filters change.
 #[tauri::command]
-#[specta::specta]
 pub async fn invalidate_source_filters(
     state: State<'_, AppState>,
     source_id: String,
@@ -123,7 +124,6 @@ pub async fn invalidate_source_filters(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn source_homepage(
     state: State<'_, AppState>,
     source_id: String,
@@ -135,7 +135,6 @@ pub async fn source_homepage(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn source_search(
     state: State<'_, AppState>,
     source_id: String,
@@ -148,7 +147,6 @@ pub async fn source_search(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn source_section(
     state: State<'_, AppState>,
     source_id: String,
@@ -161,7 +159,6 @@ pub async fn source_section(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn source_manga(
     state: State<'_, AppState>,
     source_id: String,
@@ -181,7 +178,6 @@ pub async fn source_manga(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn source_chapters(
     state: State<'_, AppState>,
     source_id: String,
@@ -204,7 +200,6 @@ pub async fn source_chapters(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn source_pages(
     state: State<'_, AppState>,
     source_id: String,
@@ -224,23 +219,55 @@ pub async fn source_pages(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn install_extension(
     state: State<'_, AppState>,
     wasm_path: String,
 ) -> CommandResult<String> {
+    let bytes = tokio::fs::read(&wasm_path)
+        .await
+        .map_err(|e| CommandError::Io {
+            message: format!("could not read {wasm_path}: {e}"),
+        })?;
+
+    let (bytes, snapshot) = inspect_extension(bytes).await?;
+
+    install_inspected(&state, bytes, snapshot).await
+}
+
+pub(crate) async fn inspect_extension(
+    bytes: Vec<u8>,
+) -> CommandResult<(Vec<u8>, ExtensionSnapshot)> {
+    run_blocking(move || {
+        let snapshot = ExtensionSnapshot::build_from_bytes(&bytes)?;
+        Ok((bytes, snapshot))
+    })
+    .await
+}
+
+pub(crate) async fn install_inspected(
+    state: &AppState,
+    bytes: Vec<u8>,
+    snapshot: ExtensionSnapshot,
+) -> CommandResult<String> {
     let configs = nomanga_services::source::config::all_configs(&state.pool).await?;
     let enabled = nomanga_services::source::preference::enabled_ids(&state.pool).await?;
 
-    let mut registry = state.registry.write().map_err(|_| CommandError::Internal {
-        message: "registry poisoned".into(),
-    })?;
-
-    let info = registry.install(&wasm_path, &configs)?;
+    let (info, handles) = {
+        let mut registry = state.registry.write()?;
+        let info = registry.install_bytes(&bytes, snapshot, &configs)?;
+        let handles = handles_in(&registry, Some(&info.id));
+        (info, handles)
+    };
 
     // Sources arrive compilable; a freshly installed one has no opt-in row yet
     // and must not build until the user turns it on.
-    registry.set_enabled(&enabled)?;
+    run_blocking(move || {
+        for handle in handles {
+            handle.set_enabled(enabled.contains(&handle.info.id))?;
+        }
+        Ok(())
+    })
+    .await?;
 
     Ok(info.id)
 }

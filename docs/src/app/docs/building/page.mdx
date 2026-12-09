@@ -7,17 +7,17 @@ rustup target add wasm32-unknown-unknown
 cargo install trunk tauri-cli
 ```
 
-## Desktop app (`client-leptos`)
+## Desktop app (`client`)
 
-`client-leptos/Trunk.toml` downloads standalone `tailwindcss` (`4.3.0`) automatically, so building the Leptos desktop app needs no Node installation.
+`client/Trunk.toml` downloads standalone `tailwindcss` (`4.3.0`) automatically, so building the Leptos desktop app needs no Node installation.
 
 ```sh
-cd client-leptos
+cd client
 SQLX_OFFLINE=true cargo tauri dev     # run the app
 SQLX_OFFLINE=true cargo tauri build   # production bundle
 ```
 
-Because `client-leptos` shares `nomanga-dto` and `nomanga-core` directly in Rust, no separate TypeScript binding generation step is needed.
+Because `client` shares `nomanga-dto` and `nomanga-core` directly in Rust, no separate TypeScript binding generation step is needed.
 
 ## Linux system dependencies
 
@@ -27,7 +27,7 @@ The repository `flake.nix` provides a ready-to-build `devShells.default` for `x8
 
 ```sh
 nix develop
-cd client-leptos
+cd client
 SQLX_OFFLINE=true cargo tauri dev
 ```
 
@@ -53,7 +53,7 @@ sudo pacman -S --needed webkit2gtk-4.1 gtk3 openssl base-devel
 
 ```sh
 SQLX_OFFLINE=true cargo test --workspace
-SQLX_OFFLINE=true cargo check -p client-leptos-ui --target wasm32-unknown-unknown
+SQLX_OFFLINE=true cargo check -p nomanga-client-ui --target wasm32-unknown-unknown
 SQLX_OFFLINE=true cargo check --workspace --all-targets
 ```
 

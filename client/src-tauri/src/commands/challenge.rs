@@ -2,6 +2,8 @@ use crate::{
     error::{CommandError, CommandResult},
     AppState,
 };
+use nomanga_host::transport::is_host_allowed;
+use std::collections::HashSet;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 pub use nomanga_dto::challenge::ChallengeOutcome;
@@ -13,12 +15,19 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 
 
 #[tauri::command]
-#[specta::specta]
 pub async fn solve_challenge(
     app: AppHandle,
     state: State<'_, AppState>,
     source_id: String,
 ) -> CommandResult<ChallengeOutcome> {
+    // One window label, so a second concurrent call would close and poll the
+    // first one's window.
+    let Ok(_guard) = state.challenge_lock.try_lock() else {
+        return Err(CommandError::Internal {
+            message: "a browser check is already open".to_owned(),
+        });
+    };
+
     let source = {
         let registry = state.registry.read()?;
         registry.sources().into_iter().find(|s| s.id == source_id)
@@ -42,6 +51,30 @@ pub async fn solve_challenge(
         message: format!("challenge url is not a url: {e}"),
     })?;
 
+    if !matches!(url.scheme(), "http" | "https") || !is_host_allowed(&source.hosts, url.as_str()) {
+        return Err(CommandError::Source {
+            source_id: Some(source_id.clone()),
+            message: format!("challenge url {url} is outside the source's allowed hosts"),
+        });
+    }
+
+    let required: HashSet<&str> = challenge.cookies.iter().map(String::as_str).collect();
+    if required.is_empty() {
+        return Err(CommandError::Source {
+            source_id: Some(source_id.clone()),
+            message: "challenge names no cookies to harvest".to_owned(),
+        });
+    }
+
+    let cookie_domain_allowed = |domain: Option<&str>| {
+        domain.is_none_or(|d| {
+            is_host_allowed(
+                &source.hosts,
+                &format!("https://{}/", d.trim_start_matches('.')),
+            )
+        })
+    };
+
     // A previous attempt may have been left open by a reload.
     if let Some(stale) = app.get_webview_window(LABEL) {
         let _ = stale.close();
@@ -61,6 +94,8 @@ pub async fn solve_challenge(
         .map_err(|e| CommandError::Internal {
             message: format!("could not open the challenge window: {e}"),
         })?;
+
+    let _close = CloseOnDrop { app: app.clone() };
 
     let deadline = std::time::Instant::now() + TIMEOUT;
     let mut solved = false;
@@ -107,12 +142,24 @@ pub async fn solve_challenge(
         landed_at = landed.to_string();
         seen = cookies.iter().map(|c| c.name().to_owned()).collect();
 
+        if !is_host_allowed(&source.hosts, landed.as_str()) {
+            last_error = Some(format!(
+                "challenge landed on {}, outside the source's allowed hosts",
+                landed.host_str().unwrap_or_default()
+            ));
+            continue;
+        }
+
         let harvested: Vec<_> = cookies
             .iter()
-            .filter(|c| challenge.cookies.iter().any(|want| want == c.name()))
+            .filter(|c| required.contains(c.name()))
+            .filter(|c| cookie_domain_allowed(c.domain()))
             .collect();
 
-        if harvested.len() < challenge.cookies.len() {
+        if !required
+            .iter()
+            .all(|name| harvested.iter().any(|c| c.name() == *name))
+        {
             continue;
         }
 
@@ -131,6 +178,9 @@ pub async fn solve_challenge(
             if let Some(path) = cookie.path() {
                 set.push_str(&format!("; Path={path}"));
             }
+            if cookie.secure() == Some(true) {
+                set.push_str("; Secure");
+            }
 
             (state.transport.set_cookie)(landed.as_str(), &set);
         }
@@ -139,9 +189,7 @@ pub async fn solve_challenge(
         break;
     }
 
-    if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.close();
-    }
+    drop(_close);
 
     Ok(ChallengeOutcome {
         solved,
@@ -152,8 +200,19 @@ pub async fn solve_challenge(
     })
 }
 
+struct CloseOnDrop {
+    app: AppHandle,
+}
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        if let Some(window) = self.app.get_webview_window(LABEL) {
+            let _ = window.close();
+        }
+    }
+}
+
 #[tauri::command]
-#[specta::specta]
 pub async fn cancel_challenge(app: AppHandle) -> CommandResult<()> {
     if let Some(window) = app.get_webview_window(LABEL) {
         window.close().map_err(|e| CommandError::Internal {

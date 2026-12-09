@@ -1,5 +1,5 @@
 [package]
-name = "client-leptos-ui"
+name = "nomanga-client-ui"
 version.workspace = true
 edition = "2024"
 

@@ -1,14 +1,13 @@
 use nomanga_services::backup::ImportReport;
-use nomanga_services::settings;
 use nomanga_services::sync::{self, SyncStatus};
 use std::path::PathBuf;
 use tauri::State;
 
 use crate::commands::backup::installed;
+use crate::commands::settings::persist_settings;
 use crate::{error::CommandResult, AppState};
 
 #[tauri::command]
-#[specta::specta]
 pub async fn sync_status(state: State<'_, AppState>) -> CommandResult<SyncStatus> {
     let current = state.sync.read()?.clone();
     let res = sync::status(&state.pool, &current).await?;
@@ -17,7 +16,6 @@ pub async fn sync_status(state: State<'_, AppState>) -> CommandResult<SyncStatus
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_sync_folder(
     state: State<'_, AppState>,
     path: Option<String>,
@@ -30,13 +28,15 @@ pub async fn set_sync_folder(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn sync_push(state: State<'_, AppState>) -> CommandResult<SyncStatus> {
+    let _op = state.sync_op.lock().await;
+
     let extensions = installed(&state)?;
     let current = state.settings.read()?.clone();
 
-    // Cloned out, mutated, then written back: the push is async and the guard
-    // is not Send.
+    // Cloned out, mutated, then only the push stamp is written back: the push
+    // is async and the guard is not Send, and a folder or hook change made
+    // meanwhile must not be overwritten by this stale copy.
     let mut sync_state = state.sync.read()?.clone();
     sync::push(
         &state.pool,
@@ -47,17 +47,22 @@ pub async fn sync_push(state: State<'_, AppState>) -> CommandResult<SyncStatus> 
     )
     .await?;
 
-    sync::save(&state.sync_path, &sync_state)?;
-    *state.sync.write()? = sync_state.clone();
+    let updated = {
+        let mut guard = state.sync.write()?;
+        guard.last_push_at = sync_state.last_push_at;
+        sync::save(&state.sync_path, &guard)?;
+        guard.clone()
+    };
 
-    let res = sync::status(&state.pool, &sync_state).await?;
+    let res = sync::status(&state.pool, &updated).await?;
 
     Ok(res)
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn sync_pull(state: State<'_, AppState>) -> CommandResult<ImportReport> {
+    let _op = state.sync_op.lock().await;
+
     let ids = installed(&state)?
         .into_iter()
         .map(|e| e.id)
@@ -66,17 +71,20 @@ pub async fn sync_pull(state: State<'_, AppState>) -> CommandResult<ImportReport
     let mut sync_state = state.sync.read()?.clone();
     let (snapshot, report) = sync::pull(&state.pool, &mut sync_state, &ids).await?;
 
-    sync::save(&state.sync_path, &sync_state)?;
-    *state.sync.write()? = sync_state;
+    {
+        let mut guard = state.sync.write()?;
+        guard.last_pull_at = sync_state.last_pull_at;
+        sync::save(&state.sync_path, &guard)?;
+    }
 
-    let saved = settings::save(&state.settings_path, &snapshot.settings)?;
-    *state.settings.write()? = saved;
+    persist_settings(&state, &snapshot.settings).await?;
+
+    crate::commands::refresh_sources_from_db(&state).await?;
 
     Ok(report)
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_sync_hooks(
     state: State<'_, AppState>,
     post_push: Option<String>,

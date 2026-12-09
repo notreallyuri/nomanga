@@ -1,5 +1,4 @@
 use nomanga_services::backup::{self, ExtensionRef, ImportMode, ImportReport};
-use nomanga_services::settings;
 use std::path::PathBuf;
 use tauri::State;
 
@@ -19,7 +18,6 @@ pub fn installed(state: &AppState) -> CommandResult<Vec<ExtensionRef>> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn export_backup(state: State<'_, AppState>, path: String) -> CommandResult<()> {
     let extensions = installed(&state)?;
     let current = state.settings.read()?.clone();
@@ -33,7 +31,6 @@ pub async fn export_backup(state: State<'_, AppState>, path: String) -> CommandR
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn import_backup(
     state: State<'_, AppState>,
     path: String,
@@ -47,14 +44,14 @@ pub async fn import_backup(
 
     let report = backup::import(&state.pool, &restored, mode, &ids).await?;
 
-    let saved = settings::save(&state.settings_path, &restored.settings)?;
-    *state.settings.write()? = saved;
+    crate::commands::settings::persist_settings(&state, &restored.settings).await?;
+
+    crate::commands::refresh_sources_from_db(&state).await?;
 
     Ok(report)
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn restart_app(app: tauri::AppHandle) {
     app.restart()
 }

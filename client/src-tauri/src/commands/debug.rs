@@ -1,4 +1,6 @@
+use nomanga_core::extension::config::SettingKind;
 use nomanga_services::cache::image::{self};
+use std::collections::HashSet;
 use nomanga_services::debug::{self, TablePage};
 use tauri::State;
 
@@ -20,7 +22,6 @@ fn path_entry(name: &str, path: &std::path::Path) -> DebugPath {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn debug_state(state: State<'_, AppState>) -> CommandResult<DebugState> {
     let extensions = {
         let registry = state.registry.read()?;
@@ -75,7 +76,6 @@ pub async fn debug_state(state: State<'_, AppState>) -> CommandResult<DebugState
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn debug_table(
     state: State<'_, AppState>,
     name: String,
@@ -91,7 +91,6 @@ pub async fn debug_table(
 
 
 #[tauri::command]
-#[specta::specta]
 pub async fn call_log(state: State<'_, AppState>) -> CommandResult<CallLogState> {
     let entries = state
         .transport
@@ -128,7 +127,6 @@ pub async fn call_log(state: State<'_, AppState>) -> CommandResult<CallLogState>
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_call_recording(state: State<'_, AppState>, on: bool) -> CommandResult<()> {
     crate::transport::set_recording(&state.transport, on);
 
@@ -136,7 +134,6 @@ pub async fn set_call_recording(state: State<'_, AppState>, on: bool) -> Command
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn clear_call_log(state: State<'_, AppState>) -> CommandResult<()> {
     state.transport.log.clear();
 
@@ -151,9 +148,17 @@ const SENSITIVE_HEADERS: &[&str] = &[
     "x-api-key",
     "api-key",
     "x-auth-token",
+    "x-session-token",
+    "x-access-token",
+    "x-csrf-token",
+    "x-xsrf-token",
+    "x-secret",
 ];
 
-const SENSITIVE_KEY_HINTS: &[&str] = &["key", "token", "secret", "password", "auth", "session"];
+const SENSITIVE_KEY_HINTS: &[&str] = &[
+    "key", "token", "secret", "password", "pass", "auth", "session", "cookie", "jwt", "hash",
+    "cred",
+];
 
 const REDACTED: &str = "<redacted>";
 
@@ -178,6 +183,43 @@ fn looks_secret(key: &str) -> bool {
     SENSITIVE_KEY_HINTS.iter().any(|hint| key.contains(hint))
 }
 
+// Untouched URLs come back byte-for-byte; only one carrying userinfo or a
+// secret-looking query key is re-serialized.
+fn redact_url(raw: &str) -> String {
+    let Ok(mut url) = reqwest::Url::parse(raw) else {
+        return raw.to_owned();
+    };
+
+    let has_userinfo = !url.username().is_empty() || url.password().is_some();
+    let has_secret_query = url.query_pairs().any(|(k, _)| looks_secret(&k));
+    if !has_userinfo && !has_secret_query {
+        return raw.to_owned();
+    }
+
+    if !url.username().is_empty() {
+        let _ = url.set_username(REDACTED);
+    }
+    if url.password().is_some() {
+        let _ = url.set_password(Some(REDACTED));
+    }
+
+    if has_secret_query {
+        let pairs: Vec<(String, String)> = url
+            .query_pairs()
+            .map(|(k, v)| {
+                if looks_secret(&k) {
+                    (k.into_owned(), REDACTED.to_owned())
+                } else {
+                    (k.into_owned(), v.into_owned())
+                }
+            })
+            .collect();
+        url.query_pairs_mut().clear().extend_pairs(pairs);
+    }
+
+    url.to_string()
+}
+
 fn write_export(path: &str, value: &serde_json::Value) -> CommandResult<()> {
     let json =
         serde_json::to_string_pretty(value).map_err(|e| crate::error::CommandError::Internal {
@@ -192,7 +234,6 @@ fn write_export(path: &str, value: &serde_json::Value) -> CommandResult<()> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn export_call_log(state: State<'_, AppState>, path: String) -> CommandResult<()> {
     let entries: Vec<serde_json::Value> = state
         .transport
@@ -204,7 +245,7 @@ pub async fn export_call_log(state: State<'_, AppState>, path: String) -> Comman
                 "at": r.at.to_rfc3339(),
                 "source_id": r.source_id,
                 "method": r.method,
-                "url": r.url,
+                "url": redact_url(&r.url),
                 "status": r.status,
                 "error": r.error,
                 "duration_ms": r.duration_ms,
@@ -225,16 +266,15 @@ pub async fn export_call_log(state: State<'_, AppState>, path: String) -> Comman
             "app_version": env!("CARGO_PKG_VERSION"),
             "abi_version": nomanga_core::extension::source::ABI_VERSION,
             "exported_at": chrono::Utc::now().to_rfc3339(),
-            "note": "Credential-bearing headers were replaced with <redacted> before export.",
+            "note": "Credential-bearing headers, URL credentials and sensitive URL parameters were replaced with <redacted> before export.",
             "entries": entries,
         }),
     )
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn export_table_rows(
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
     path: String,
     table: String,
     columns: Vec<String>,
@@ -242,7 +282,34 @@ pub async fn export_table_rows(
 ) -> CommandResult<()> {
     let key_at = columns.iter().position(|c| c == "key");
     let value_at = columns.iter().position(|c| c == "value");
+    let source_at = columns.iter().position(|c| c == "source_id");
     let mut redacted_any = false;
+
+    let declared_secrets: HashSet<(String, String)> = match source_at {
+        Some(source_at) if table == "source_setting" => {
+            let source_ids: HashSet<String> = rows
+                .iter()
+                .filter_map(|row| row.get(source_at).cloned().flatten())
+                .collect();
+            let registry = state.registry.read()?;
+
+            source_ids
+                .into_iter()
+                .flat_map(|source_id| {
+                    registry
+                        .settings(&source_id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|setting| {
+                            matches!(setting.kind, SettingKind::Text { secret: true, .. })
+                        })
+                        .map(move |setting| (source_id.clone(), setting.id))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        }
+        _ => HashSet::new(),
+    };
 
     let objects: Vec<serde_json::Value> = rows
         .into_iter()
@@ -256,7 +323,14 @@ pub async fn export_table_rows(
                 let hide = Some(i) == value_at
                     && key_at
                         .and_then(|k| row.get(k).cloned().flatten())
-                        .is_some_and(|key| looks_secret(&key));
+                        .is_some_and(|key| {
+                            let declared = source_at
+                                .and_then(|s| row.get(s).cloned().flatten())
+                                .is_some_and(|source_id| {
+                                    declared_secrets.contains(&(source_id, key.clone()))
+                                });
+                            declared || looks_secret(&key)
+                        });
 
                 if hide {
                     redacted_any = true;
@@ -318,8 +392,77 @@ mod tests {
         for key in ["api_key", "session_token", "API_KEY", "user_password"] {
             assert!(looks_secret(key), "{key} should be redacted");
         }
+        for key in ["ipb_pass_hash", "ipb_member_id_passkey", "passcode"] {
+            assert!(looks_secret(key), "{key} should be redacted");
+        }
         for key in ["language", "quality", "data_saver"] {
             assert!(!looks_secret(key), "{key} is not a secret");
         }
+    }
+
+    #[test]
+    fn strips_newer_token_headers() {
+        let headers = redact_headers(vec![
+            ("X-Session-Token".into(), "a".into()),
+            ("x-access-token".into(), "b".into()),
+            ("X-CSRF-Token".into(), "c".into()),
+            ("X-XSRF-TOKEN".into(), "d".into()),
+            ("X-Secret".into(), "e".into()),
+            ("Accept".into(), "image/*".into()),
+        ]);
+
+        for (key, value) in &headers[..5] {
+            assert_eq!(value, REDACTED, "{key} should be redacted");
+        }
+        assert_eq!(headers[5].1, "image/*");
+    }
+
+    #[test]
+    fn spots_newer_secret_hints() {
+        for key in ["cookie_header", "jwt", "member_hash", "credentials"] {
+            assert!(looks_secret(key), "{key} should be redacted");
+        }
+    }
+
+    #[test]
+    fn leaves_clean_urls_untouched() {
+        for url in [
+            "https://example.com/a/b?page=2&lang=en",
+            "https://example.com/path%20with%20space?q=a+b",
+            "not a url",
+        ] {
+            assert_eq!(redact_url(url), url);
+        }
+    }
+
+    #[test]
+    fn redacts_secret_query_params_only() {
+        let out = redact_url("https://example.com/api?page=2&api_key=abc123&lang=en");
+        let url = reqwest::Url::parse(&out).unwrap();
+        let pairs: Vec<(String, String)> = url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+
+        assert!(!out.contains("abc123"));
+        assert_eq!(
+            pairs,
+            vec![
+                ("page".to_owned(), "2".to_owned()),
+                ("api_key".to_owned(), REDACTED.to_owned()),
+                ("lang".to_owned(), "en".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn redacts_url_userinfo() {
+        let out = redact_url("https://alice:hunter2@example.com/feed");
+        assert!(!out.contains("alice"));
+        assert!(!out.contains("hunter2"));
+        assert_eq!(
+            reqwest::Url::parse(&out).unwrap().host_str(),
+            Some("example.com")
+        );
     }
 }

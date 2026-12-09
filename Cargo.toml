@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["client/src-tauri", "client-leptos", "client-leptos/src-tauri", "packages/*", "cli"]
-default-members = ["client/src-tauri", "client-leptos", "client-leptos/src-tauri", "packages/*", "cli"]
+members = ["client", "client/src-tauri", "packages/*", "cli"]
+default-members = ["client", "client/src-tauri", "packages/*", "cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,7 +13,7 @@ lto = true
 opt-level = "z"
 strip = true
 
-[profile.release.package.client-leptos-ui]
+[profile.release.package.nomanga-client-ui]
 opt-level = 3
 
 [profile.release.package.leptos]

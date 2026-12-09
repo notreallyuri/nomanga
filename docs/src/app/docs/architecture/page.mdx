@@ -2,7 +2,7 @@
 
 ```
 ┌───────────────────────────────────────────────────────────┐
-│  client-leptos (Tauri v2 + Leptos CSR WASM + Tailwind v4) │  UI
+│  client (Tauri v2 + Leptos CSR WASM + Tailwind v4)         │  UI
 │  └─ src-tauri  ── #[tauri::command]s + state + downloads  │
 ├───────────────────────────────────────────────────────────┤
 │  nomanga-dto        shared IPC DTOs & settings types      │
@@ -28,7 +28,7 @@ Identity everywhere is `(source_id, manga_id)` — the same natural keys used by
 | `packages/sdk` | `nomanga-sdk` | Guest-side SDK and parser helpers for authoring `.wasm` sources. See [Writing a source](/docs/writing-a-source). |
 | `packages/services` | `nomanga-services` | SQLite persistence via `sqlx`: library, categories, Argon2 locks, read history & progress, downloads, per-source config, reader overrides, repositories, atomic backup & folder sync. |
 | `cli` | `nomanga-cli` | Inspect and test `.wasm` extensions without the desktop app, build repository indexes, and pre-bake icons. See [CLI reference](/docs/cli). |
-| `client-leptos` | `client-leptos-ui` & `nomanga-client-leptos` | Tauri v2 desktop backend and Leptos WebAssembly frontend. |
+| `client` | `nomanga-client-ui` & `nomanga-client` | Tauri v2 desktop backend and Leptos WebAssembly frontend. |
 
 ## The extension ABI
 

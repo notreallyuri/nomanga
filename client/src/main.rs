@@ -1,4 +1,4 @@
-use client_leptos_ui::App;
+use nomanga_client_ui::App;
 use leptos::prelude::*;
 
 fn main() {

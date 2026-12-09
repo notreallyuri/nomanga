@@ -2,7 +2,7 @@ use nomanga_host::error::HostError;
 use nomanga_services::error::ServiceError;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Deserialize, Serialize, specta::Type)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", content = "detail")]
 pub enum CommandError {
     Source {

@@ -70,31 +70,24 @@ jobs:
             patchelf \
             rpm
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: client/pnpm-lock.yaml
-
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-latest' && 'wasm32-unknown-unknown,aarch64-apple-darwin,x86_64-apple-darwin' || 'wasm32-unknown-unknown' }}
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: . -> target
           key: ${{ matrix.name }}
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: client
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
 
       - name: Build
-        run: pnpm tauri build ${{ matrix.args }}
+        run: cargo tauri build ${{ matrix.args }}
         working-directory: client
 
       # Attached to the release so publishing an extension repository does not

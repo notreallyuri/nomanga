@@ -2,6 +2,7 @@ use nomanga_core::extension::repository::RepositoryIndex;
 use nomanga_services::extension::repository::{self, Repository};
 use tauri::State;
 
+use crate::commands::source::{inspect_extension, install_inspected};
 use crate::error::{CommandError, CommandResult};
 use crate::AppState;
 pub use nomanga_dto::extension::RepositoryCatalog;
@@ -16,13 +17,11 @@ const MAX_WASM_BYTES: usize = 64 * 1024 * 1024;
 
 
 #[tauri::command]
-#[specta::specta]
 pub async fn list_repositories(state: State<'_, AppState>) -> CommandResult<Vec<Repository>> {
     Ok(repository::list(&state.pool).await?)
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn add_repository(
     state: State<'_, AppState>,
     url: String,
@@ -37,14 +36,12 @@ pub async fn add_repository(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn remove_repository(state: State<'_, AppState>, url: String) -> CommandResult<()> {
     repository::remove(&state.pool, &url).await?;
     Ok(())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn browse_repositories(
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<RepositoryCatalog>> {
@@ -83,12 +80,13 @@ pub async fn browse_repositories(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn install_from_repository(
     state: State<'_, AppState>,
     url: String,
     extension_id: String,
 ) -> CommandResult<String> {
+    nomanga_host::registry::validate_extension_id(&extension_id)?;
+
     let index = fetch_index(&state.http, &url).await?;
 
     let entry = index
@@ -111,29 +109,18 @@ pub async fn install_from_repository(
     let download_url = resolve_url(&url, &entry.download_url)?;
     let bytes = fetch_bounded(&state.http, &download_url, MAX_WASM_BYTES).await?;
 
-    let temp = std::env::temp_dir().join(format!("{extension_id}.download.wasm"));
-    std::fs::write(&temp, &bytes).map_err(|e| CommandError::Io {
-        message: format!("could not stage the download: {e}"),
-    })?;
+    let (bytes, snapshot) = inspect_extension(bytes).await?;
 
-    let installed = install_staged(&state, &temp).await;
-    std::fs::remove_file(&temp).ok();
+    if snapshot.extension.id != extension_id {
+        return Err(CommandError::Extension {
+            message: format!(
+                "{download_url} identifies itself as {}, not {extension_id}",
+                snapshot.extension.id
+            ),
+        });
+    }
 
-    installed
-}
-
-async fn install_staged(
-    state: &State<'_, AppState>,
-    path: &std::path::Path,
-) -> CommandResult<String> {
-    let configs = nomanga_services::source::config::all_configs(&state.pool).await?;
-    let enabled = nomanga_services::source::preference::enabled_ids(&state.pool).await?;
-
-    let mut registry = state.registry.write()?;
-    let info = registry.install(path, &configs)?;
-    registry.set_enabled(&enabled)?;
-
-    Ok(info.id)
+    install_inspected(&state, bytes, snapshot).await
 }
 
 fn normalize_url(url: &str) -> CommandResult<String> {
@@ -149,18 +136,22 @@ fn normalize_url(url: &str) -> CommandResult<String> {
 }
 
 fn resolve_url(index_url: &str, target: &str) -> CommandResult<String> {
-    if target.starts_with("https://") || target.starts_with("http://") {
-        return Ok(target.to_owned());
+    let unresolvable = |reason: String| CommandError::Extension {
+        message: format!("cannot resolve {target} against {index_url}: {reason}"),
+    };
+
+    let resolved = reqwest::Url::parse(index_url)
+        .and_then(|base| base.join(target))
+        .map_err(|e| unresolvable(e.to_string()))?;
+
+    if !matches!(resolved.scheme(), "http" | "https") {
+        return Err(unresolvable(format!(
+            "{} is not an http(s) url",
+            resolved.scheme()
+        )));
     }
 
-    let base = index_url
-        .rsplit_once('/')
-        .map(|(base, _)| base)
-        .ok_or_else(|| CommandError::Extension {
-            message: format!("cannot resolve {target} against {index_url}"),
-        })?;
-
-    Ok(format!("{base}/{}", target.trim_start_matches("./")))
+    Ok(resolved.to_string())
 }
 
 async fn fetch_index(http: &reqwest::Client, url: &str) -> CommandResult<RepositoryIndex> {
@@ -319,5 +310,42 @@ mod tests {
             resolve_url(index, "https://cdn.example.org/pack.wasm").unwrap(),
             "https://cdn.example.org/pack.wasm"
         );
+        assert_eq!(
+            resolve_url(index, "../other/pack.wasm").unwrap(),
+            "https://user.github.io/other/pack.wasm"
+        );
+        assert_eq!(
+            resolve_url(index, "/root.wasm").unwrap(),
+            "https://user.github.io/root.wasm"
+        );
+    }
+
+    #[test]
+    fn resolves_against_a_bare_origin() {
+        assert_eq!(
+            resolve_url("https://example.org", "pack.wasm").unwrap(),
+            "https://example.org/pack.wasm"
+        );
+    }
+
+    #[test]
+    fn ignores_the_query_string_of_the_index() {
+        assert_eq!(
+            resolve_url("https://example.org/pack/index.json?raw=1", "pack.wasm").unwrap(),
+            "https://example.org/pack/pack.wasm"
+        );
+        assert_eq!(
+            resolve_url("https://example.org/pack/index.json#top", "./pack.wasm").unwrap(),
+            "https://example.org/pack/pack.wasm"
+        );
+    }
+
+    #[test]
+    fn refuses_a_download_that_is_not_http() {
+        let index = "https://example.org/pack/index.json";
+
+        assert!(resolve_url(index, "file:///etc/passwd").is_err());
+        assert!(resolve_url(index, "javascript:alert(1)").is_err());
+        assert!(resolve_url("not a url", "pack.wasm").is_err());
     }
 }

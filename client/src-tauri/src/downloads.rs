@@ -4,15 +4,14 @@ use nomanga_host::registry::Registry;
 use nomanga_services::downloads::{self, PageFile};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::{AppHandle, Manager};
-use tauri_specta::Event;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 
 use crate::AppState;
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DownloadState {
     Queued,
     Downloading,
@@ -21,7 +20,15 @@ pub enum DownloadState {
     Cancelled,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, specta::Type, tauri_specta::Event)]
+pub const DOWNLOAD_PROGRESS: &str = "download-progress";
+
+const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
+
+pub(crate) fn has_empty_id(ids: &[&str]) -> bool {
+    ids.iter().any(|id| id.trim().is_empty())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadProgress {
     pub source_id: String,
     pub manga_id: String,
@@ -34,7 +41,7 @@ pub struct DownloadProgress {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct DownloadTarget {
     pub chapter_id: String,
     pub title: String,
@@ -49,7 +56,14 @@ struct Job {
 
 type Key = (String, String, String);
 
-type Live = Arc<Mutex<Vec<DownloadProgress>>>;
+// One lock over both, so "is it live" and "was it cancelled" can never be read
+// from two different moments.
+struct QueueState {
+    live: Vec<DownloadProgress>,
+    cancelled: HashSet<Key>,
+}
+
+type Queue = Arc<Mutex<QueueState>>;
 
 fn position(live: &[DownloadProgress], key: &Key) -> Option<usize> {
     live.iter()
@@ -63,43 +77,68 @@ fn is_terminal(state: &DownloadState) -> bool {
     )
 }
 
+fn is_cancelled(queue: &Queue, key: &Key) -> bool {
+    queue.lock().unwrap().cancelled.contains(key)
+}
+
+// The check and the insert share one lock: two callers queueing the same
+// chapter at once must not both get through to the worker. A cancel mark left
+// from an earlier attempt is cleared, or the retry would stop before starting.
+fn admit(queue: &Queue, key: &Key, progress: &DownloadProgress) -> bool {
+    let mut state = queue.lock().unwrap();
+    if position(&state.live, key).is_some() {
+        return false;
+    }
+    state.cancelled.remove(key);
+    state.live.push(progress.clone());
+    true
+}
+
+fn mark_cancelled(queue: &Queue, key: Key) -> bool {
+    let mut state = queue.lock().unwrap();
+    if position(&state.live, &key).is_none() {
+        return false;
+    }
+    state.cancelled.insert(key);
+    true
+}
+
 pub struct DownloadManager {
     app: AppHandle,
     tx: mpsc::UnboundedSender<Job>,
-    queued: Live,
-    cancelled: Arc<Mutex<HashSet<Key>>>,
+    queue: Queue,
     paused: watch::Sender<bool>,
+    cancel_notify: Arc<Notify>,
 }
 
 impl DownloadManager {
     pub fn new(app: AppHandle, downloads_dir: PathBuf, jar: Arc<reqwest::cookie::Jar>) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
-        let queued: Live = Arc::new(Mutex::new(Vec::new()));
-        let cancelled: Arc<Mutex<HashSet<Key>>> = Arc::new(Mutex::new(HashSet::new()));
+        let queue: Queue = Arc::new(Mutex::new(QueueState {
+            live: Vec::new(),
+            cancelled: HashSet::new(),
+        }));
         let (paused, paused_rx) = watch::channel(false);
+        let cancel_notify = Arc::new(Notify::new());
 
-        let client = reqwest::Client::builder()
-            .user_agent(nomanga_core::extension::common::USER_AGENT)
-            .cookie_provider(jar)
-            .build()
-            .expect("failed to build http client");
+        let client = crate::net::no_redirect_client(jar);
 
         tauri::async_runtime::spawn(worker(
             app.clone(),
             rx,
             downloads_dir,
             client,
-            queued.clone(),
-            cancelled.clone(),
+            queue.clone(),
             paused_rx,
+            cancel_notify.clone(),
         ));
 
         Self {
             app,
             tx,
-            queued,
-            cancelled,
+            queue,
             paused,
+            cancel_notify,
         }
     }
 
@@ -112,33 +151,32 @@ impl DownloadManager {
     }
 
     pub fn snapshot(&self) -> Vec<DownloadProgress> {
-        self.queued.lock().unwrap().clone()
+        self.queue.lock().unwrap().live.clone()
     }
 
     pub fn cancel(&self, source_id: String, manga_id: String, chapter_id: String) {
-        let key = (source_id, manga_id, chapter_id);
-
-        if position(&self.queued.lock().unwrap(), &key).is_some() {
-            self.cancelled.lock().unwrap().insert(key);
+        if mark_cancelled(&self.queue, (source_id, manga_id, chapter_id)) {
+            self.cancel_notify.notify_waiters();
         }
     }
 
     pub fn cancel_all(&self) {
-        let keys: Vec<Key> = self
-            .queued
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|p| {
-                (
-                    p.source_id.clone(),
-                    p.manga_id.clone(),
-                    p.chapter_id.clone(),
-                )
-            })
-            .collect();
-
-        self.cancelled.lock().unwrap().extend(keys);
+        {
+            let mut state = self.queue.lock().unwrap();
+            let keys: Vec<Key> = state
+                .live
+                .iter()
+                .map(|p| {
+                    (
+                        p.source_id.clone(),
+                        p.manga_id.clone(),
+                        p.chapter_id.clone(),
+                    )
+                })
+                .collect();
+            state.cancelled.extend(keys);
+        }
+        self.cancel_notify.notify_waiters();
     }
 
     pub fn enqueue(
@@ -148,7 +186,15 @@ impl DownloadManager {
         manga_title: String,
         targets: Vec<DownloadTarget>,
     ) {
+        if has_empty_id(&[&source_id, &manga_id]) {
+            return;
+        }
+
         for target in targets {
+            if has_empty_id(&[&target.chapter_id]) {
+                continue;
+            }
+
             let key = (
                 source_id.clone(),
                 manga_id.clone(),
@@ -167,17 +213,11 @@ impl DownloadManager {
                 error: None,
             };
 
-            // The check and the insert share one lock: two callers queueing the
-            // same chapter at once must not both get through to the worker.
-            {
-                let mut queued = self.queued.lock().unwrap();
-                if position(&queued, &key).is_some() {
-                    continue;
-                }
-                queued.push(progress.clone());
+            if !admit(&self.queue, &key, &progress) {
+                continue;
             }
 
-            let _ = progress.emit(&self.app);
+            let _ = tauri::Emitter::emit(&self.app, DOWNLOAD_PROGRESS, &progress);
 
             let _ = self.tx.send(Job {
                 source_id: source_id.clone(),
@@ -223,91 +263,126 @@ pub async fn restore(app: AppHandle) {
     }
 }
 
+async fn wait_until_cancelled(state: &Queue, cancel_notify: &Notify, key: &Key) {
+    loop {
+        // Armed before the check, so a cancel between the two is not missed.
+        let notified = cancel_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+
+        if state.lock().unwrap().cancelled.contains(key) {
+            return;
+        }
+
+        notified.await;
+    }
+}
+
+// Returns true if the job was cancelled, whether or not it ever had to wait.
+async fn wait_unpaused_or_cancelled(
+    paused: &mut watch::Receiver<bool>,
+    state: &Queue,
+    cancel_notify: &Notify,
+    key: &Key,
+) -> bool {
+    loop {
+        let notified = cancel_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+
+        if is_cancelled(state, key) {
+            return true;
+        }
+        if !*paused.borrow() {
+            return false;
+        }
+
+        tokio::select! {
+            changed = paused.changed() => {
+                if changed.is_err() {
+                    return is_cancelled(state, key);
+                }
+            }
+            _ = &mut notified => {}
+        }
+    }
+}
+
 async fn worker(
     app: AppHandle,
     mut rx: mpsc::UnboundedReceiver<Job>,
     downloads_dir: PathBuf,
     client: reqwest::Client,
-    queued: Live,
-    cancelled: Arc<Mutex<HashSet<Key>>>,
+    queue: Queue,
     mut paused: watch::Receiver<bool>,
+    cancel_notify: Arc<Notify>,
 ) {
     while let Some(job) = rx.recv().await {
+        if has_empty_id(&[&job.source_id, &job.manga_id, &job.target.chapter_id]) {
+            continue;
+        }
+
         let key = (
             job.source_id.clone(),
             job.manga_id.clone(),
             job.target.chapter_id.clone(),
         );
 
-        while *paused.borrow() && !cancelled.lock().unwrap().contains(&key) {
-            if paused.changed().await.is_err() {
-                break;
-            }
-        }
-
-        let outcome = if cancelled.lock().unwrap().contains(&key) {
+        let outcome = if wait_unpaused_or_cancelled(&mut paused, &queue, &cancel_notify, &key).await
+        {
             Err(Stopped::Cancelled)
         } else {
             process(
                 &app,
                 &downloads_dir,
                 &client,
-                &queued,
-                &cancelled,
+                &queue,
                 &key,
                 &job,
+                &mut paused,
+                &cancel_notify,
             )
             .await
         };
 
-        if let Err(stopped) = outcome {
-            // Nothing is recorded until the whole chapter lands, so only files
-            // need clearing — a partial directory left behind would read as a
-            // complete download.
-            let dir = downloads::chapter_dir(
-                &downloads_dir,
-                &job.source_id,
-                &job.manga_id,
-                &job.target.chapter_id,
-            );
-            let _ = tokio::fs::remove_dir_all(&dir).await;
-
-            let (state, error) = match stopped {
-                Stopped::Cancelled => (DownloadState::Cancelled, None),
-                Stopped::Failed(err) => (DownloadState::Failed, Some(err)),
-            };
-
-            emit(
-                &app,
-                &queued,
-                &job.source_id,
-                &job.manga_id,
-                &job.manga_title,
-                &job.target.chapter_id,
-                &job.target.title,
-                state,
-                0,
-                0,
-                error,
-            );
-        }
-
-        // A terminal emit has already dropped the entry; this covers the paths
-        // that end without one.
-        {
-            let mut live = queued.lock().unwrap();
-            if let Some(index) = position(&live, &key) {
-                live.remove(index);
-            }
-        }
-        cancelled.lock().unwrap().remove(&key);
-
         // The chapter is settled either way — a failure is reported to the user
-        // to retry, not carried over to the next launch.
+        // to retry, not carried over to the next launch. Forgotten while the key
+        // is still live, so a re-queue racing this is deduplicated rather than
+        // having its pending row deleted from under it.
         let pool = app.state::<AppState>().pool.clone();
         let _ =
             downloads::forget_pending(&pool, &job.source_id, &job.manga_id, &job.target.chapter_id)
                 .await;
+
+        {
+            let mut state = queue.lock().unwrap();
+            if let Some(index) = position(&state.live, &key) {
+                state.live.remove(index);
+            }
+            state.cancelled.remove(&key);
+        }
+
+        // Only after the queue and the pending row are clear, so a Retry the UI
+        // offers on this event is admitted.
+        let (state, done, total, error) = match outcome {
+            Ok(total) => (DownloadState::Done, total, total, None),
+            Err(Stopped::Cancelled) => (DownloadState::Cancelled, 0, 0, None),
+            Err(Stopped::Failed(err)) => (DownloadState::Failed, 0, 0, Some(err)),
+        };
+
+        emit(
+            &app,
+            &queue,
+            &job.source_id,
+            &job.manga_id,
+            &job.manga_title,
+            &job.target.chapter_id,
+            &job.target.title,
+            state,
+            done,
+            total,
+            error,
+        );
     }
 }
 
@@ -322,15 +397,23 @@ impl From<String> for Stopped {
     }
 }
 
+fn random_suffix() -> Result<String, String> {
+    let mut buf = [0u8; 8];
+    getrandom::fill(&mut buf).map_err(|e| format!("no system entropy: {e}"))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn process(
     app: &AppHandle,
-    downloads_dir: &PathBuf,
+    downloads_dir: &Path,
     client: &reqwest::Client,
-    queued: &Live,
-    cancelled: &Arc<Mutex<HashSet<Key>>>,
+    queue: &Queue,
     key: &Key,
     job: &Job,
-) -> Result<(), Stopped> {
+    paused: &mut watch::Receiver<bool>,
+    cancel_notify: &Arc<Notify>,
+) -> Result<u32, Stopped> {
     let state = app.state::<AppState>();
     let pool = state.pool.clone();
     let registry = state.registry.clone();
@@ -342,13 +425,17 @@ async fn process(
     );
 
     let pages = fetch_page_list(&registry, &source_id, &manga_id, &chapter_id).await?;
+    if is_cancelled(queue, key) {
+        return Err(Stopped::Cancelled);
+    }
+
     let base_url = source_base_url(&registry, &source_id);
     let total = pages.len() as u32;
 
     let progress = |state: DownloadState, done: u32| {
         emit(
             app,
-            queued,
+            queue,
             &source_id,
             &manga_id,
             &job.manga_title,
@@ -363,66 +450,146 @@ async fn process(
 
     progress(DownloadState::Downloading, 0);
 
-    let dir = downloads::chapter_dir(downloads_dir, &source_id, &manga_id, &chapter_id);
-    tokio::fs::create_dir_all(&dir)
+    // Pages land in a sibling directory and only replace the chapter once all
+    // of them are in, so a failed or cancelled re-download never touches a
+    // copy that already works. The directory's own name is reused because it
+    // is already sanitised.
+    let chapter_dir = downloads::chapter_dir(downloads_dir, &source_id, &manga_id, &chapter_id);
+    let parent = chapter_dir.parent().unwrap_or(downloads_dir);
+    let dir_name = chapter_dir
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let suffix = random_suffix()?;
+    let staging = parent.join(format!(".part-{dir_name}-{suffix}"));
+    let backup = parent.join(format!(".old-{dir_name}-{suffix}"));
+
+    tokio::fs::create_dir_all(&staging)
         .await
         .map_err(|e| e.to_string())?;
 
-    let mut files = Vec::with_capacity(pages.len());
-    let mut total_bytes = 0u64;
+    let staged = async {
+        let mut files = Vec::with_capacity(pages.len());
+        let mut total_bytes = 0u64;
 
-    for (index, page) in pages.iter().enumerate() {
-        if cancelled.lock().unwrap().contains(key) {
+        for (index, page) in pages.iter().enumerate() {
+            if wait_unpaused_or_cancelled(paused, queue, cancel_notify, key).await {
+                return Err(Stopped::Cancelled);
+            }
+
+            let fetched = tokio::select! {
+                fetched = crate::net::get_public_image(
+                    client,
+                    &page.image_url,
+                    (!base_url.is_empty()).then_some(base_url.as_str()),
+                    MAX_PAGE_BYTES,
+                ) => fetched,
+                _ = wait_until_cancelled(queue, cancel_notify, key) => {
+                    return Err(Stopped::Cancelled);
+                }
+            };
+            let (bytes, content_type) = fetched.map_err(|e| e.to_string())?;
+            let ext = pick_extension(&page.image_url, content_type.as_deref(), &bytes);
+
+            let file_name = format!("{:04}.{ext}", page.number);
+            tokio::fs::write(staging.join(&file_name), &bytes)
+                .await
+                .map_err(|e| e.to_string())?;
+
+            // Recorded against where the file will live once swapped in.
+            let file = chapter_dir.join(&file_name);
+            let rel = file
+                .strip_prefix(downloads_dir)
+                .unwrap_or(&file)
+                .to_string_lossy()
+                .into_owned();
+
+            total_bytes += bytes.len() as u64;
+            files.push(PageFile {
+                number: page.number,
+                path: rel,
+            });
+
+            progress(DownloadState::Downloading, index as u32 + 1);
+        }
+
+        if is_cancelled(queue, key) {
             return Err(Stopped::Cancelled);
         }
 
-        let resp = client
-            .get(&page.image_url)
-            .header(reqwest::header::REFERER, &base_url)
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| e.to_string())?;
+        Ok((files, total_bytes))
+    }
+    .await;
 
-        // Headers cloned because naming the file needs the body, and reading
-        // the body consumes the response.
-        let headers = resp.headers().clone();
-        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-        let ext = pick_extension(&page.image_url, &headers, &bytes);
+    let (files, total_bytes) = match staged {
+        Ok(staged) => staged,
+        Err(stopped) => {
+            tokio::fs::remove_dir_all(&staging).await.ok();
+            return Err(stopped);
+        }
+    };
 
-        let file = dir.join(format!("{:04}.{ext}", page.number));
-        tokio::fs::write(&file, &bytes)
-            .await
-            .map_err(|e| e.to_string())?;
+    swap_into_place(&staging, &chapter_dir, &backup, || async {
+        downloads::record_chapter(
+            &pool,
+            &source_id,
+            &manga_id,
+            &chapter_id,
+            &job.target.title,
+            &files,
+            total_bytes,
+        )
+        .await
+        .map_err(|e| e.to_string())
+    })
+    .await?;
 
-        let rel = file
-            .strip_prefix(downloads_dir)
-            .unwrap_or(&file)
-            .to_string_lossy()
-            .into_owned();
+    Ok(total)
+}
 
-        total_bytes += bytes.len() as u64;
-        files.push(PageFile {
-            number: page.number,
-            path: rel,
-        });
+// Moves `staging` to `chapter_dir`, keeping any previous copy at `backup` until
+// `record` succeeds, and putting it back if anything after the move fails.
+// Leaves neither `staging` nor `backup` behind on any path.
+async fn swap_into_place<F, Fut>(
+    staging: &Path,
+    chapter_dir: &Path,
+    backup: &Path,
+    record: F,
+) -> Result<(), String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let had_old = tokio::fs::try_exists(chapter_dir).await.unwrap_or(false);
 
-        progress(DownloadState::Downloading, index as u32 + 1);
+    if had_old {
+        if let Err(e) = tokio::fs::rename(chapter_dir, backup).await {
+            tokio::fs::remove_dir_all(staging).await.ok();
+            return Err(e.to_string());
+        }
     }
 
-    downloads::record_chapter(
-        &pool,
-        &source_id,
-        &manga_id,
-        &chapter_id,
-        &job.target.title,
-        &files,
-        total_bytes,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    if let Err(e) = tokio::fs::rename(staging, chapter_dir).await {
+        if had_old {
+            tokio::fs::rename(backup, chapter_dir).await.ok();
+        }
+        tokio::fs::remove_dir_all(staging).await.ok();
+        return Err(e.to_string());
+    }
 
-    progress(DownloadState::Done, total);
+    if let Err(e) = record().await {
+        tokio::fs::remove_dir_all(chapter_dir).await.ok();
+        if had_old {
+            tokio::fs::rename(backup, chapter_dir).await.ok();
+        }
+        return Err(e);
+    }
+
+    if had_old {
+        tokio::fs::remove_dir_all(backup).await.ok();
+    }
+
     Ok(())
 }
 
@@ -463,7 +630,7 @@ pub fn source_base_url(registry: &Arc<RwLock<Registry>>, source_id: &str) -> Str
     as_referer(declared)
 }
 
-fn as_referer(declared: String) -> String {
+pub(crate) fn as_referer(declared: String) -> String {
     declared
         .parse::<reqwest::Url>()
         .map(|url| url.to_string())
@@ -497,7 +664,7 @@ mod referer_tests {
     }
 }
 
-fn sniff_format(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff_format(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0xFF, 0xD8, 0xFF, ..] => Some("jpg"),
         [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Some("png"),
@@ -538,16 +705,14 @@ fn sniff_format(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn pick_extension(url: &str, headers: &reqwest::header::HeaderMap, bytes: &[u8]) -> String {
+fn pick_extension(url: &str, content_type: Option<&str>, bytes: &[u8]) -> String {
     const ALLOWED: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
 
     if let Some(ext) = sniff_format(bytes) {
         return ext.to_owned();
     }
 
-    let from_type = headers
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
+    let from_type = content_type
         .and_then(|v| v.split('/').nth(1))
         .map(|s| s.split(['+', ';']).next().unwrap_or(s).to_ascii_lowercase())
         .filter(|ext| ALLOWED.contains(&ext.as_str()));
@@ -574,7 +739,6 @@ fn pick_extension(url: &str, headers: &reqwest::header::HeaderMap, bytes: &[u8])
 #[cfg(test)]
 mod extension_tests {
     use super::pick_extension;
-    use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 
     const JPEG: &[u8] = &[
         0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0, 1,
@@ -583,28 +747,22 @@ mod extension_tests {
     const WEBP: &[u8] = b"RIFF\x24\x00\x00\x00WEBPVP8 ";
     const GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x00\x00";
 
-    fn served(value: &str) -> HeaderMap {
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_str(value).unwrap());
-        headers
-    }
-
     #[test]
     fn the_bytes_beat_a_url_and_a_header_that_both_lie() {
         // The measured WeebCentral case: a `.png` URL served as `image/png`
         // carrying a JPEG. Neither claim can decide this, so the body does.
         assert_eq!(
-            pick_extension("https://x.test/0003-001.png", &served("image/png"), JPEG),
+            pick_extension("https://x.test/0003-001.png", Some("image/png"), JPEG),
             "jpg"
         );
     }
 
     #[test]
     fn each_signature_is_recognised() {
-        let none = HeaderMap::new();
-        assert_eq!(pick_extension("https://x.test/a", &none, PNG), "png");
-        assert_eq!(pick_extension("https://x.test/a", &none, WEBP), "webp");
-        assert_eq!(pick_extension("https://x.test/a", &none, GIF), "gif");
+        let none = None;
+        assert_eq!(pick_extension("https://x.test/a", none, PNG), "png");
+        assert_eq!(pick_extension("https://x.test/a", none, WEBP), "webp");
+        assert_eq!(pick_extension("https://x.test/a", none, GIF), "gif");
     }
 
     #[test]
@@ -612,7 +770,7 @@ mod extension_tests {
         assert_eq!(
             pick_extension(
                 "https://x.test/a.png",
-                &served("image/avif"),
+                Some("image/avif"),
                 b"\x00\x01\x02\x03"
             ),
             "avif"
@@ -621,30 +779,27 @@ mod extension_tests {
 
     #[test]
     fn then_to_the_url_and_finally_to_jpg() {
-        let none = HeaderMap::new();
+        let none = None;
         assert_eq!(
-            pick_extension("https://x.test/a.webp?token=1", &none, b"\x00\x01\x02\x03"),
+            pick_extension("https://x.test/a.webp?token=1", none, b"\x00\x01\x02\x03"),
             "webp"
         );
         assert_eq!(
-            pick_extension("https://x.test/image", &served("image/tiff"), b"\x00"),
+            pick_extension("https://x.test/image", Some("image/tiff"), b"\x00"),
             "jpg"
         );
     }
 
     #[test]
     fn a_body_too_short_to_have_a_signature_does_not_panic() {
-        assert_eq!(
-            pick_extension("https://x.test/a.png", &HeaderMap::new(), b""),
-            "png"
-        );
+        assert_eq!(pick_extension("https://x.test/a.png", None, b""), "png");
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn emit(
     app: &AppHandle,
-    queued: &Live,
+    queue: &Queue,
     source_id: &str,
     manga_id: &str,
     manga_title: &str,
@@ -673,9 +828,10 @@ fn emit(
             progress.manga_id.clone(),
             progress.chapter_id.clone(),
         );
-        let mut live = queued.lock().unwrap();
+        let mut state = queue.lock().unwrap();
+        let live = &mut state.live;
 
-        match position(&live, &key) {
+        match position(live, &key) {
             Some(index) if is_terminal(&progress.state) => {
                 live.remove(index);
             }
@@ -685,5 +841,165 @@ fn emit(
         }
     }
 
-    let _ = progress.emit(app);
+    let _ = tauri::Emitter::emit(app, DOWNLOAD_PROGRESS, &progress);
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn queue() -> Queue {
+        Arc::new(Mutex::new(QueueState {
+            live: Vec::new(),
+            cancelled: HashSet::new(),
+        }))
+    }
+
+    fn key() -> Key {
+        ("src".into(), "manga".into(), "ch1".into())
+    }
+
+    fn progress() -> DownloadProgress {
+        DownloadProgress {
+            source_id: "src".into(),
+            manga_id: "manga".into(),
+            manga_title: "Manga".into(),
+            chapter_id: "ch1".into(),
+            title: "Chapter 1".into(),
+            state: DownloadState::Queued,
+            done: 0,
+            total: 0,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn requeueing_a_cancelled_chapter_clears_its_mark() {
+        let queue = queue();
+        assert!(admit(&queue, &key(), &progress()));
+        assert!(mark_cancelled(&queue, key()));
+
+        // The worker dropped the live entry but the mark is still there, as it
+        // would be with a retry landing mid-teardown.
+        queue.lock().unwrap().live.clear();
+
+        assert!(admit(&queue, &key(), &progress()));
+        assert!(!is_cancelled(&queue, &key()));
+        assert!(
+            !admit(&queue, &key(), &progress()),
+            "duplicate must be refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn waiting_for_cancel_wakes_as_soon_as_it_lands() {
+        let queue = queue();
+        let notify = Arc::new(Notify::new());
+        assert!(admit(&queue, &key(), &progress()));
+
+        let waiter = {
+            let (queue, notify) = (queue.clone(), notify.clone());
+            tokio::spawn(async move { wait_until_cancelled(&queue, &notify, &key()).await })
+        };
+
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+
+        assert!(mark_cancelled(&queue, key()));
+        notify.notify_waiters();
+
+        tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .expect("waiter did not wake")
+            .unwrap();
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("nomanga-swap-{}", random_suffix().unwrap()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(&self.0)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    fn paths(scratch: &Scratch) -> (PathBuf, PathBuf, PathBuf) {
+        (
+            scratch.0.join(".part-ch1-x"),
+            scratch.0.join("ch1"),
+            scratch.0.join(".old-ch1-x"),
+        )
+    }
+
+    fn seed_existing(chapter_dir: &Path) {
+        std::fs::create_dir_all(chapter_dir).unwrap();
+        std::fs::write(chapter_dir.join("0001.jpg"), b"old").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_missing_staging_dir_leaves_the_old_copy_in_place() {
+        let scratch = Scratch::new();
+        let (staging, chapter_dir, backup) = paths(&scratch);
+        seed_existing(&chapter_dir);
+
+        let result = swap_into_place(&staging, &chapter_dir, &backup, || async { Ok(()) }).await;
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(chapter_dir.join("0001.jpg")).unwrap(), b"old");
+        assert_eq!(scratch.names(), vec!["ch1"]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_record_rolls_back_to_the_old_copy() {
+        let scratch = Scratch::new();
+        let (staging, chapter_dir, backup) = paths(&scratch);
+        seed_existing(&chapter_dir);
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("0001.png"), b"new").unwrap();
+
+        let result = swap_into_place(&staging, &chapter_dir, &backup, || async {
+            Err("db down".to_owned())
+        })
+        .await;
+
+        assert_eq!(result, Err("db down".to_owned()));
+        assert_eq!(std::fs::read(chapter_dir.join("0001.jpg")).unwrap(), b"old");
+        assert!(!chapter_dir.join("0001.png").exists());
+        assert_eq!(scratch.names(), vec!["ch1"]);
+    }
+
+    #[tokio::test]
+    async fn a_successful_swap_replaces_the_old_copy() {
+        let scratch = Scratch::new();
+        let (staging, chapter_dir, backup) = paths(&scratch);
+        seed_existing(&chapter_dir);
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("0001.png"), b"new").unwrap();
+
+        swap_into_place(&staging, &chapter_dir, &backup, || async { Ok(()) })
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(chapter_dir.join("0001.png")).unwrap(), b"new");
+        assert!(!chapter_dir.join("0001.jpg").exists());
+        assert_eq!(scratch.names(), vec!["ch1"]);
+    }
 }

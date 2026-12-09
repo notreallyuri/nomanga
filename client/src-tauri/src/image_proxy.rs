@@ -1,4 +1,5 @@
 
+use crate::net::ImageFetchError;
 use crate::AppState;
 use nomanga_services::cache::image as image_cache;
 use tauri::{
@@ -8,11 +9,28 @@ use tauri::{
 
 pub const SCHEME: &str = "srcimg";
 
+const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+
+const RASTER_TYPES: [&str; 7] = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/bmp",
+    "image/tiff",
+];
+
 pub fn handle<R: Runtime>(
     ctx: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
+    if ctx.webview_label() != "main" {
+        responder.respond(error(StatusCode::FORBIDDEN));
+        return;
+    }
+
     let app = ctx.app_handle().clone();
 
     let Some((source_id, image_url, cacheable)) = parse_request(request.uri()) else {
@@ -30,6 +48,20 @@ pub fn handle<R: Runtime>(
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
 
+        let referer = {
+            let Ok(registry) = state.registry.read() else {
+                responder.respond(error(StatusCode::INTERNAL_SERVER_ERROR));
+                return;
+            };
+            match registry.source(&source_id) {
+                Ok(handle) => crate::downloads::as_referer(handle.info.base_url),
+                Err(_) => {
+                    responder.respond(error(StatusCode::NOT_FOUND));
+                    return;
+                }
+            }
+        };
+
         let limit = state
             .settings
             .read()
@@ -41,75 +73,109 @@ pub fn handle<R: Runtime>(
             if let Ok(Some((bytes, content_type))) =
                 image_cache::read(&state.pool, &state.image_cache_dir, &image_url).await
             {
-                responder.respond(image(bytes, content_type));
-                return;
+                if let Some(content_type) = raster_content_type(Some(&content_type), &bytes) {
+                    responder.respond(image(bytes, content_type));
+                    return;
+                }
             }
         }
 
-        let referer = crate::downloads::source_base_url(&state.registry, &source_id);
-        let client = state.http.clone();
+        let fetched = crate::net::get_public_image(
+            &state.proxy_http,
+            &image_url,
+            (!referer.is_empty()).then_some(referer.as_str()),
+            MAX_IMAGE_BYTES,
+        )
+        .await;
 
-        let mut req = client.get(&image_url);
-        if !referer.is_empty() {
-            req = req.header(reqwest::header::REFERER, referer);
-        }
-
-        let response = match req.send().await {
-            Ok(r) if r.status().is_success() => r,
+        let (bytes, declared) = match fetched {
+            Ok(fetched) => fetched,
             // A non-2xx from the CDN is not an app error — pass the status
             // through so the reader's retry logic sees the real story.
-            Ok(r) => {
+            Err(ImageFetchError::Status(status)) => {
                 responder.respond(error(
-                    StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
+                    StatusCode::from_u16(status)
+                        .ok()
+                        .filter(|s| s.is_client_error() || s.is_server_error())
+                        .unwrap_or(StatusCode::BAD_GATEWAY),
                 ));
                 return;
             }
-            Err(_) => {
+            Err(ImageFetchError::Blocked(_)) => {
+                responder.respond(error(StatusCode::FORBIDDEN));
+                return;
+            }
+            Err(ImageFetchError::TooLarge(_)) => {
+                responder.respond(error(StatusCode::PAYLOAD_TOO_LARGE));
+                return;
+            }
+            Err(ImageFetchError::Timeout) => {
+                responder.respond(error(StatusCode::GATEWAY_TIMEOUT));
+                return;
+            }
+            Err(ImageFetchError::Network(_)) => {
                 responder.respond(error(StatusCode::BAD_GATEWAY));
                 return;
             }
         };
 
-        let content_type = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("image/jpeg")
-            .to_owned();
-
-        let Ok(bytes) = response.bytes().await else {
-            responder.respond(error(StatusCode::BAD_GATEWAY));
+        let Some(content_type) = raster_content_type(declared.as_deref(), &bytes) else {
+            responder.respond(error(StatusCode::UNSUPPORTED_MEDIA_TYPE));
             return;
         };
 
-        responder.respond(image(bytes.to_vec(), content_type.clone()));
+        let Some(max_bytes) = limit else {
+            responder.respond(image(bytes, content_type));
+            return;
+        };
+
+        responder.respond(image(bytes.clone(), content_type.clone()));
 
         // Persisting is deliberately after the response so a slow disk never
         // delays first paint.
-        if let Some(max_bytes) = limit {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                let state = app.state::<AppState>();
-                image_cache::write(
-                    &state.pool,
-                    &state.image_cache_dir,
-                    &image_url,
-                    &content_type,
-                    &bytes,
-                    max_bytes,
-                )
-                .await
-                .ok();
-            });
-        }
+        image_cache::write(
+            &state.pool,
+            &state.image_cache_dir,
+            &image_url,
+            &content_type,
+            &bytes,
+            max_bytes,
+        )
+        .await
+        .ok();
     });
+}
+
+fn raster_content_type(declared: Option<&str>, bytes: &[u8]) -> Option<String> {
+    let sniffed = crate::downloads::sniff_format(bytes).map(|format| match format {
+        "jpg" => "image/jpeg".to_owned(),
+        other => format!("image/{other}"),
+    });
+    if sniffed.is_some() {
+        return sniffed;
+    }
+
+    let essence = declared?
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+
+    let essence = match essence.as_str() {
+        "image/jpg" | "image/pjpeg" => "image/jpeg".to_owned(),
+        "image/x-ms-bmp" => "image/bmp".to_owned(),
+        _ => essence,
+    };
+
+    RASTER_TYPES.contains(&essence.as_str()).then_some(essence)
 }
 
 fn image(bytes: Vec<u8>, content_type: String) -> Response<Vec<u8>> {
     Response::builder()
         .status(StatusCode::OK)
         .header("Content-Type", content_type)
-        .header("Access-Control-Allow-Origin", "*")
+        .header("X-Content-Type-Options", "nosniff")
         // Source images are content-addressed and effectively immutable, so let
         // the webview keep them.
         .header("Cache-Control", "public, max-age=86400")
@@ -150,7 +216,48 @@ fn percent_decode(value: &str) -> String {
 fn error(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
-        .header("Access-Control-Allow-Origin", "*")
         .body(Vec::new())
         .expect("static error response is always valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::raster_content_type;
+
+    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+
+    #[test]
+    fn bytes_decide_over_a_misleading_header() {
+        assert_eq!(
+            raster_content_type(Some("text/html"), JPEG).as_deref(),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            raster_content_type(Some("application/octet-stream"), JPEG).as_deref(),
+            Some("image/jpeg")
+        );
+    }
+
+    #[test]
+    fn an_allowlisted_header_is_normalised() {
+        assert_eq!(
+            raster_content_type(Some("Image/BMP; charset=binary"), b"BM\0\0").as_deref(),
+            Some("image/bmp")
+        );
+        assert_eq!(
+            raster_content_type(Some("image/jpg"), b"????").as_deref(),
+            Some("image/jpeg")
+        );
+    }
+
+    #[test]
+    fn never_serves_markup_or_svg() {
+        assert_eq!(raster_content_type(Some("text/html"), b"<html>"), None);
+        assert_eq!(raster_content_type(Some("image/svg+xml"), b"<svg>"), None);
+        assert_eq!(raster_content_type(None, b"<svg>"), None);
+        assert_eq!(
+            raster_content_type(Some("application/octet-stream"), b"\0\0"),
+            None
+        );
+    }
 }

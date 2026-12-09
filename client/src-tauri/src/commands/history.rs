@@ -6,7 +6,6 @@ pub use nomanga_dto::history::HistoryEntryRef;
 
 
 #[tauri::command]
-#[specta::specta]
 pub async fn continue_reading(
     state: State<'_, AppState>,
     limit: i32,
@@ -17,7 +16,6 @@ pub async fn continue_reading(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn remove_history_entries(
     state: State<'_, AppState>,
     entries: Vec<HistoryEntryRef>,
@@ -33,7 +31,6 @@ pub async fn remove_history_entries(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn mark_chapter_read(
     state: State<'_, AppState>,
     source_id: String,
@@ -46,7 +43,6 @@ pub async fn mark_chapter_read(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn mark_chapter_unread(
     state: State<'_, AppState>,
     source_id: String,
@@ -59,7 +55,6 @@ pub async fn mark_chapter_unread(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn mark_chapters_read(
     state: State<'_, AppState>,
     source_id: String,
@@ -74,7 +69,6 @@ pub async fn mark_chapters_read(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn mark_chapters_unread(
     state: State<'_, AppState>,
     source_id: String,
@@ -89,7 +83,6 @@ pub async fn mark_chapters_unread(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn is_chapter_read(
     state: State<'_, AppState>,
     source_id: String,
@@ -102,7 +95,6 @@ pub async fn is_chapter_read(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn read_chapters_for_manga(
     state: State<'_, AppState>,
     source_id: String,
@@ -114,7 +106,6 @@ pub async fn read_chapters_for_manga(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn read_count(
     state: State<'_, AppState>,
     source_id: String,
@@ -128,7 +119,6 @@ pub async fn read_count(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn update_progress(
     state: State<'_, AppState>,
     source_id: String,
@@ -151,7 +141,6 @@ pub async fn update_progress(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn get_progress(
     state: State<'_, AppState>,
     source_id: String,
@@ -163,7 +152,6 @@ pub async fn get_progress(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn finish_chapter(
     state: State<'_, AppState>,
     source_id: String,

@@ -8,7 +8,7 @@ arch=('x86_64')
 url="https://github.com/notreallyuri/nomanga"
 license=('unknown')
 depends=('webkit2gtk-4.1' 'gtk3' 'openssl')
-makedepends=('git' 'rust' 'nodejs' 'pnpm' 'pkgconf')
+makedepends=('git' 'rust' 'rust-wasm' 'trunk' 'cargo-tauri' 'pkgconf')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 source=("git+https://github.com/notreallyuri/nomanga.git")
@@ -24,17 +24,12 @@ pkgver() {
 		printf "0.0.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
 }
 
-prepare() {
-	cd "$srcdir/$_pkgname/client"
-	pnpm install --frozen-lockfile
-}
-
 build() {
 	cd "$srcdir/$_pkgname/client"
 	# --no-bundle stops after the binary. The deb/rpm bundlers produce nothing
 	# pacman can use, and the AppImage one cannot run on Arch at all: its GTK
 	# plugin cp's /usr/lib/gdk-pixbuf-2.0/2.10.0, which gdk-pixbuf2 2.44 dropped.
-	SQLX_OFFLINE=true pnpm tauri build --no-bundle
+	SQLX_OFFLINE=true cargo tauri build --no-bundle
 }
 
 package() {

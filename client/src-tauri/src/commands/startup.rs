@@ -3,7 +3,6 @@ use nomanga_services::StartupWarning;
 use tauri::State;
 
 #[tauri::command]
-#[specta::specta]
 pub async fn take_startup_warnings(
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<StartupWarning>> {

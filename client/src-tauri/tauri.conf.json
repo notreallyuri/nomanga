@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.no.manga",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "trunk serve",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "trunk build --release",
     "frontendDist": "../dist"
   },
   "app": {
@@ -26,14 +26,19 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/downloads/**"]
+        "scope": [
+          "$APPDATA/downloads/**"
+        ]
       }
-    }
+    },
+    "withGlobalTauri": true
   },
   "plugins": {
     "deep-link": {
       "desktop": {
-        "schemes": ["nomanga"]
+        "schemes": [
+          "nomanga"
+        ]
       }
     }
   },

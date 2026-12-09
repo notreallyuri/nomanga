@@ -41,7 +41,7 @@ Prerequisites: a Rust toolchain (`edition = "2024"`), `wasm32-unknown-unknown`, 
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cd client-leptos
+cd client
 SQLX_OFFLINE=true cargo tauri dev
 ```
 

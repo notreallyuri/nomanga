@@ -35,7 +35,7 @@ jobs:
         run: cargo check -p nomanga-cli
 
       - name: Check Leptos UI (wasm32)
-        run: cargo check -p client-leptos-ui --target wasm32-unknown-unknown
+        run: cargo check -p nomanga-client-ui --target wasm32-unknown-unknown
 
   docs:
     name: The documentation site

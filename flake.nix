@@ -68,7 +68,7 @@
             inherit version src cargoDeps;
 
             postPatch = ''
-              substituteInPlace client-leptos/Trunk.toml \
+              substituteInPlace client/Trunk.toml \
                 --replace-fail 'tailwindcss = "4.3.0"' 'tailwindcss = "${pkgs.tailwindcss_4.version}"'
             '';
 
@@ -104,7 +104,7 @@
               zstd
             ];
 
-            buildAndTestSubdir = "client-leptos/src-tauri";
+            buildAndTestSubdir = "client/src-tauri";
 
             tauriBuildFlags = [
               "--config"
@@ -113,14 +113,14 @@
 
             preBuild = ''
               (
-                cd client-leptos
+                cd client
                 trunk build --offline --frozen --release
               )
             '';
 
             postInstall = ''
-              if [ -e "$out/bin/nomanga-client-leptos" ] && [ ! -e "$out/bin/nomanga" ]; then
-                ln -s nomanga-client-leptos "$out/bin/nomanga"
+              if [ -e "$out/bin/nomanga-client" ] && [ ! -e "$out/bin/nomanga" ]; then
+                ln -s nomanga-client "$out/bin/nomanga"
               fi
             '';
 

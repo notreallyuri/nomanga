@@ -4,6 +4,7 @@ use nomanga_services::source::preference::{self, SourcePreference};
 use std::collections::HashMap;
 use tauri::State;
 
+use super::run_blocking;
 use crate::{error::CommandResult, AppState};
 pub use nomanga_dto::extension::{InstalledExtension, SourceSettings, SourceWithPreference};
 
@@ -13,7 +14,6 @@ pub use nomanga_dto::extension::{InstalledExtension, SourceSettings, SourceWithP
 
 
 #[tauri::command]
-#[specta::specta]
 pub async fn list_extensions(state: State<'_, AppState>) -> CommandResult<Vec<InstalledExtension>> {
     let registry = state.registry.read()?;
 
@@ -28,7 +28,6 @@ pub async fn list_extensions(state: State<'_, AppState>) -> CommandResult<Vec<In
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn uninstall_extension(
     state: State<'_, AppState>,
     extension_id: String,
@@ -48,7 +47,6 @@ pub async fn uninstall_extension(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn list_sources_with_preferences(
     state: State<'_, AppState>,
 ) -> CommandResult<Vec<SourceWithPreference>> {
@@ -75,21 +73,19 @@ pub async fn list_sources_with_preferences(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_source_preference(
     state: State<'_, AppState>,
     preference: SourcePreference,
 ) -> CommandResult<()> {
     preference::set(&state.pool, &preference).await?;
 
-    let registry = state.registry.read()?;
-    registry.set_source_enabled(&preference.source_id, preference.enabled)?;
+    let handle = { state.registry.read()?.source(&preference.source_id)? };
+    let enabled = preference.enabled;
 
-    Ok(())
+    run_blocking(move || handle.set_enabled(enabled)).await
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn get_source_settings(
     state: State<'_, AppState>,
     source_id: String,
@@ -105,7 +101,6 @@ pub async fn get_source_settings(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn save_source_settings(
     state: State<'_, AppState>,
     source_id: String,
@@ -117,10 +112,9 @@ pub async fn save_source_settings(
 
     // Scoped so the guard is gone before the next await: the registry lock is a
     // std RwLock and its guard cannot be held across one.
-    {
-        let registry = state.registry.read()?;
-        registry.set_config(&source_id, config)?;
-    }
+    let handle = { state.registry.read()?.source(&source_id)? };
+
+    run_blocking(move || handle.set_config(config)).await?;
 
     // A source may build its filter options out of its own settings -- a
     // language, an enabled tag group -- so what is cached describes the
