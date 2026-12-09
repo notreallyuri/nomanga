@@ -170,9 +170,10 @@ versions — they are the pair a third party would pin. `pkgver()` derives from
 exists.
 
 - [ ] Tag `v0.1.0`, once *Release blockers* is empty. The tag *is* the release
-  — `build.yml` triggers on `v*`, cuts a draft GitHub release and runs the
-  three-platform build. `releases/latest/download/latest.json` only resolves
-  once that draft is published, so the draft doubles as a staging gate.
+  — `build.yml` triggers on `v*`, cuts a draft GitHub release, runs the
+  three-platform build, writes `latest.json`, and only then publishes it. Any
+  failure leaves the draft unpublished. A pre-release tag (`v0.1.0-rc.1`)
+  publishes as a pre-release, which `releases/latest` never points at.
 - [ ] Publish to crates.io, in order: `core` → `host` → `sdk`. Only `core` has
   to go first. Both `host` and `sdk` already carry `version = "0.1.0"` on their
   `nomanga-core` path dependency. `cli` still has `*` on its path deps, so it

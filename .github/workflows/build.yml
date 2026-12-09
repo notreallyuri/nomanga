@@ -6,7 +6,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Made up front so the three build jobs have something to upload into; letting
+  # Made up front, as a draft, so the three build jobs have something to upload
+  # into (publishing is the last step of update-manifest); letting
   # them each create-or-update races when they finish close together.
   create-release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -242,5 +243,20 @@ jobs:
             }' > latest.json
 
           gh release upload "$GITHUB_REF_NAME" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # Last, so a release only goes public once every platform built and the
+      # manifest is in place; any failure above leaves it a draft. Pre-release
+      # tags publish as pre-releases, which releases/latest never points at,
+      # so installed apps are not offered them.
+      - name: Publish the release
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
