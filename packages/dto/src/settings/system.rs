@@ -69,6 +69,19 @@ pub struct SystemSettings {
     pub category_lock_session: CategoryLockSession,
     pub category_lock_idle_minutes: u32,
     pub developer_mode: bool,
+    pub concurrent_downloads: u32,
+}
+
+pub const MIN_CONCURRENT_DOWNLOADS: u32 = 1;
+pub const MAX_CONCURRENT_DOWNLOADS: u32 = 4;
+pub const DEFAULT_CONCURRENT_DOWNLOADS: u32 = 2;
+
+impl SystemSettings {
+    pub fn sanitize(&mut self) {
+        self.concurrent_downloads = self
+            .concurrent_downloads
+            .clamp(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS);
+    }
 }
 
 impl Default for SystemSettings {
@@ -85,6 +98,34 @@ impl Default for SystemSettings {
             category_lock_session: CategoryLockSession::default(),
             category_lock_idle_minutes: 5,
             developer_mode: false,
+            concurrent_downloads: DEFAULT_CONCURRENT_DOWNLOADS,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_settings_file_without_the_field_gets_the_default() {
+        let settings: SystemSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.concurrent_downloads, DEFAULT_CONCURRENT_DOWNLOADS);
+    }
+
+    #[test]
+    fn sanitize_pulls_the_limit_into_range() {
+        for (given, expected) in [
+            (0, MIN_CONCURRENT_DOWNLOADS),
+            (99, MAX_CONCURRENT_DOWNLOADS),
+            (3, 3),
+        ] {
+            let mut settings = SystemSettings {
+                concurrent_downloads: given,
+                ..SystemSettings::default()
+            };
+            settings.sanitize();
+            assert_eq!(settings.concurrent_downloads, expected);
         }
     }
 }

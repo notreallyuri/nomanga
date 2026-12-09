@@ -206,8 +206,12 @@ impl Downloads {
 
         Signal::derive(move || {
             live.with(|live| {
-                let pick =
-                    |state: DownloadState| live.values().find(|item| item.state == state).cloned();
+                let pick = |state: DownloadState| {
+                    live.iter()
+                        .filter(|(_, item)| item.state == state)
+                        .min_by(|a, b| a.0.cmp(b.0))
+                        .map(|(_, item)| item.clone())
+                };
 
                 pick(DownloadState::Downloading).or_else(|| pick(DownloadState::Queued))
             })

@@ -1,13 +1,18 @@
 use nomanga_core::extension::query::ChapterRef;
 use nomanga_core::extension::rate_limit::SourceMethod;
+use nomanga_dto::settings::system::{
+    DEFAULT_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS, MIN_CONCURRENT_DOWNLOADS,
+};
 use nomanga_host::registry::Registry;
 use nomanga_services::downloads::{self, PageFile};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tokio::sync::{mpsc, watch, Notify};
+use tokio::task::JoinSet;
 
 use crate::AppState;
 
@@ -23,6 +28,8 @@ pub enum DownloadState {
 pub const DOWNLOAD_PROGRESS: &str = "download-progress";
 
 const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
+
+const LIMIT_RECHECK: Duration = Duration::from_secs(1);
 
 pub(crate) fn has_empty_id(ids: &[&str]) -> bool {
     ids.iter().any(|id| id.trim().is_empty())
@@ -47,6 +54,7 @@ pub struct DownloadTarget {
     pub title: String,
 }
 
+#[derive(Clone)]
 struct Job {
     source_id: String,
     manga_id: String,
@@ -308,82 +316,217 @@ async fn wait_unpaused_or_cancelled(
     }
 }
 
+const MAX_PER_SOURCE: usize = 2;
+
+fn pick_next<'a>(
+    pending: impl Iterator<Item = &'a str>,
+    per_source: &HashMap<String, usize>,
+    limit: usize,
+) -> Option<usize> {
+    let in_flight: usize = per_source.values().sum();
+    if in_flight >= limit {
+        return None;
+    }
+
+    pending.enumerate().find_map(|(index, source_id)| {
+        (per_source.get(source_id).copied().unwrap_or(0) < MAX_PER_SOURCE).then_some(index)
+    })
+}
+
+fn job_key(job: &Job) -> Key {
+    (
+        job.source_id.clone(),
+        job.manga_id.clone(),
+        job.target.chapter_id.clone(),
+    )
+}
+
+fn concurrency_limit(app: &AppHandle) -> usize {
+    let configured = app
+        .state::<AppState>()
+        .settings
+        .read()
+        .map(|s| s.system.concurrent_downloads)
+        .unwrap_or(DEFAULT_CONCURRENT_DOWNLOADS);
+
+    configured.clamp(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS) as usize
+}
+
+fn release(per_source: &mut HashMap<String, usize>, source_id: &str) {
+    if let Some(count) = per_source.get_mut(source_id) {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            per_source.remove(source_id);
+        }
+    }
+}
+
 async fn worker(
     app: AppHandle,
     mut rx: mpsc::UnboundedReceiver<Job>,
     downloads_dir: PathBuf,
     client: reqwest::Client,
     queue: Queue,
-    mut paused: watch::Receiver<bool>,
+    paused: watch::Receiver<bool>,
     cancel_notify: Arc<Notify>,
 ) {
-    while let Some(job) = rx.recv().await {
-        if has_empty_id(&[&job.source_id, &job.manga_id, &job.target.chapter_id]) {
-            continue;
-        }
+    let mut pending: VecDeque<Job> = VecDeque::new();
+    let mut running: HashMap<tokio::task::Id, Job> = HashMap::new();
+    let mut per_source: HashMap<String, usize> = HashMap::new();
+    let mut tasks: JoinSet<()> = JoinSet::new();
 
-        let key = (
-            job.source_id.clone(),
-            job.manga_id.clone(),
-            job.target.chapter_id.clone(),
-        );
+    loop {
+        let cancelled = cancel_notify.notified();
+        tokio::pin!(cancelled);
+        cancelled.as_mut().enable();
 
-        let outcome = if wait_unpaused_or_cancelled(&mut paused, &queue, &cancel_notify, &key).await
-        {
-            Err(Stopped::Cancelled)
-        } else {
-            process(
-                &app,
-                &downloads_dir,
-                &client,
-                &queue,
-                &key,
-                &job,
-                &mut paused,
-                &cancel_notify,
-            )
-            .await
-        };
-
-        // The chapter is settled either way — a failure is reported to the user
-        // to retry, not carried over to the next launch. Forgotten while the key
-        // is still live, so a re-queue racing this is deduplicated rather than
-        // having its pending row deleted from under it.
-        let pool = app.state::<AppState>().pool.clone();
-        let _ =
-            downloads::forget_pending(&pool, &job.source_id, &job.manga_id, &job.target.chapter_id)
-                .await;
-
-        {
-            let mut state = queue.lock().unwrap();
-            if let Some(index) = position(&state.live, &key) {
-                state.live.remove(index);
+        while let Ok(job) = rx.try_recv() {
+            if !has_empty_id(&[&job.source_id, &job.manga_id, &job.target.chapter_id]) {
+                pending.push_back(job);
             }
-            state.cancelled.remove(&key);
         }
 
-        // Only after the queue and the pending row are clear, so a Retry the UI
-        // offers on this event is admitted.
-        let (state, done, total, error) = match outcome {
-            Ok(total) => (DownloadState::Done, total, total, None),
-            Err(Stopped::Cancelled) => (DownloadState::Cancelled, 0, 0, None),
-            Err(Stopped::Failed(err)) => (DownloadState::Failed, 0, 0, Some(err)),
-        };
+        if !pending.is_empty() {
+            let (gone, kept): (VecDeque<Job>, VecDeque<Job>) = pending
+                .drain(..)
+                .partition(|job| is_cancelled(&queue, &job_key(job)));
+            pending = kept;
 
-        emit(
-            &app,
-            &queue,
-            &job.source_id,
-            &job.manga_id,
-            &job.manga_title,
-            &job.target.chapter_id,
-            &job.target.title,
-            state,
-            done,
-            total,
-            error,
-        );
+            for job in gone {
+                settle(&app, &queue, &job, Err(Stopped::Cancelled)).await;
+            }
+        }
+
+        let limit = concurrency_limit(&app);
+        while let Some(index) = pick_next(
+            pending.iter().map(|job| job.source_id.as_str()),
+            &per_source,
+            limit,
+        ) {
+            let Some(job) = pending.remove(index) else {
+                break;
+            };
+
+            *per_source.entry(job.source_id.clone()).or_default() += 1;
+
+            let handle = tasks.spawn(run_job(
+                app.clone(),
+                downloads_dir.clone(),
+                client.clone(),
+                queue.clone(),
+                paused.clone(),
+                cancel_notify.clone(),
+                job.clone(),
+            ));
+            running.insert(handle.id(), job);
+        }
+
+        let waiting_on_slot = !pending.is_empty() && !tasks.is_empty();
+
+        tokio::select! {
+            joined = tasks.join_next_with_id(), if !tasks.is_empty() => {
+                let Some(joined) = joined else { continue };
+
+                let (id, panicked) = match joined {
+                    Ok((id, ())) => (id, false),
+                    Err(err) => (err.id(), true),
+                };
+
+                if let Some(job) = running.remove(&id) {
+                    release(&mut per_source, &job.source_id);
+
+                    if panicked {
+                        let failure = Stopped::Failed("the download task stopped unexpectedly".to_owned());
+                        settle(&app, &queue, &job, Err(failure)).await;
+                    }
+                }
+            }
+            received = rx.recv() => {
+                match received {
+                    Some(job) => {
+                        if !has_empty_id(&[&job.source_id, &job.manga_id, &job.target.chapter_id]) {
+                            pending.push_back(job);
+                        }
+                    }
+                    None => break,
+                }
+            }
+            _ = &mut cancelled => {}
+            _ = tokio::time::sleep(LIMIT_RECHECK), if waiting_on_slot => {}
+        }
     }
+}
+
+async fn run_job(
+    app: AppHandle,
+    downloads_dir: PathBuf,
+    client: reqwest::Client,
+    queue: Queue,
+    mut paused: watch::Receiver<bool>,
+    cancel_notify: Arc<Notify>,
+    job: Job,
+) {
+    let key = job_key(&job);
+
+    let outcome = if wait_unpaused_or_cancelled(&mut paused, &queue, &cancel_notify, &key).await {
+        Err(Stopped::Cancelled)
+    } else {
+        process(
+            &app,
+            &downloads_dir,
+            &client,
+            &queue,
+            &key,
+            &job,
+            &mut paused,
+            &cancel_notify,
+        )
+        .await
+    };
+
+    settle(&app, &queue, &job, outcome).await;
+}
+
+// The chapter is settled either way — a failure is reported to the user to
+// retry, not carried over to the next launch. Forgotten while the key is still
+// live, so a re-queue racing this is deduplicated rather than having its
+// pending row deleted from under it.
+async fn settle(app: &AppHandle, queue: &Queue, job: &Job, outcome: Result<u32, Stopped>) {
+    let key = job_key(job);
+
+    let pool = app.state::<AppState>().pool.clone();
+    let _ = downloads::forget_pending(&pool, &job.source_id, &job.manga_id, &job.target.chapter_id)
+        .await;
+
+    {
+        let mut state = queue.lock().unwrap();
+        if let Some(index) = position(&state.live, &key) {
+            state.live.remove(index);
+        }
+        state.cancelled.remove(&key);
+    }
+
+    // Only after the queue and the pending row are clear, so a Retry the UI
+    // offers on this event is admitted.
+    let (state, done, total, error) = match outcome {
+        Ok(total) => (DownloadState::Done, total, total, None),
+        Err(Stopped::Cancelled) => (DownloadState::Cancelled, 0, 0, None),
+        Err(Stopped::Failed(err)) => (DownloadState::Failed, 0, 0, Some(err)),
+    };
+
+    emit(
+        app,
+        queue,
+        &job.source_id,
+        &job.manga_id,
+        &job.manga_title,
+        &job.target.chapter_id,
+        &job.target.title,
+        state,
+        done,
+        total,
+        error,
+    );
 }
 
 enum Stopped {
@@ -842,6 +985,81 @@ fn emit(
     }
 
     let _ = tauri::Emitter::emit(app, DOWNLOAD_PROGRESS, &progress);
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    fn flying(entries: &[(&str, usize)]) -> HashMap<String, usize> {
+        entries
+            .iter()
+            .map(|(source, count)| ((*source).to_owned(), *count))
+            .collect()
+    }
+
+    fn pick(pending: &[&str], in_flight: &[(&str, usize)], limit: usize) -> Option<usize> {
+        pick_next(pending.iter().copied(), &flying(in_flight), limit)
+    }
+
+    #[test]
+    fn nothing_pending_picks_nothing() {
+        assert_eq!(pick(&[], &[], 2), None);
+    }
+
+    #[test]
+    fn takes_the_head_while_a_slot_is_free() {
+        assert_eq!(pick(&["a", "b"], &[], 2), Some(0));
+        assert_eq!(pick(&["a", "b"], &[("a", 1)], 2), Some(0));
+    }
+
+    #[test]
+    fn waits_once_the_limit_is_reached() {
+        assert_eq!(pick(&["a"], &[("a", 1), ("b", 1)], 2), None);
+        assert_eq!(pick(&["b"], &[("a", 1)], 1), None);
+    }
+
+    #[test]
+    fn a_saturated_source_is_skipped_for_the_next_one() {
+        assert_eq!(pick(&["a", "a", "b"], &[("a", 2)], 4), Some(2));
+    }
+
+    #[test]
+    fn a_lone_source_never_exceeds_its_cap() {
+        assert_eq!(pick(&["a", "a"], &[("a", MAX_PER_SOURCE)], 4), None);
+        assert_eq!(pick(&["a", "a"], &[("a", MAX_PER_SOURCE - 1)], 4), Some(0));
+    }
+
+    #[test]
+    fn keeps_fifo_order_among_sources_with_room() {
+        assert_eq!(pick(&["b", "a", "b"], &[("a", 1)], 4), Some(0));
+        assert_eq!(pick(&["a", "b"], &[("a", 2)], 4), Some(1));
+    }
+
+    #[test]
+    fn nothing_is_picked_when_every_pending_source_is_saturated() {
+        assert_eq!(pick(&["a", "b"], &[("a", 2), ("b", 2)], 4), None);
+    }
+
+    #[test]
+    fn lowering_the_limit_below_the_in_flight_count_holds_dispatch() {
+        assert_eq!(pick(&["c"], &[("a", 2), ("b", 1)], 2), None);
+        assert_eq!(pick(&["c"], &[("a", 1)], 2), Some(0));
+    }
+
+    #[test]
+    fn release_forgets_a_source_that_reaches_zero() {
+        let mut per_source = flying(&[("a", 2), ("b", 1)]);
+
+        release(&mut per_source, "a");
+        assert_eq!(per_source.get("a"), Some(&1));
+
+        release(&mut per_source, "b");
+        assert!(!per_source.contains_key("b"));
+
+        release(&mut per_source, "missing");
+        assert_eq!(per_source.len(), 1);
+    }
 }
 
 #[cfg(test)]

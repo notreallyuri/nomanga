@@ -353,12 +353,17 @@ fn Summary(#[prop(into)] items: Signal<Vec<DownloadProgress>>) -> impl IntoView 
             return "Paused \u{2014} finishing the current chapter".to_owned();
         }
 
-        items
+        let downloading: Vec<DownloadProgress> = items
             .get()
             .into_iter()
-            .find(|item| item.state == DownloadState::Downloading)
-            .map(|item| item.title)
-            .unwrap_or_else(|| "Nothing in progress".to_owned())
+            .filter(|item| item.state == DownloadState::Downloading)
+            .collect();
+
+        match downloading.as_slice() {
+            [] => "Nothing in progress".to_owned(),
+            [only] => only.title.clone(),
+            many => format!("{} chapters downloading", many.len()),
+        }
     });
 
     view! {

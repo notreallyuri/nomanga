@@ -48,6 +48,7 @@ fn sanitize(settings: &mut Settings) {
     settings.sidebar.pinned_sources = settings.sidebar.pinned();
     settings.browse.source_order = settings.browse.order();
     settings.appearance.sanitize();
+    settings.system.sanitize();
 }
 
 #[cfg(test)]
