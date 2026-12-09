@@ -15,11 +15,22 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 
 
 #[tauri::command]
+pub fn challenge_bypass_known_unreliable() -> bool {
+    cfg!(target_os = "linux")
+}
+
+#[tauri::command]
 pub async fn solve_challenge(
     app: AppHandle,
     state: State<'_, AppState>,
     source_id: String,
 ) -> CommandResult<ChallengeOutcome> {
+    if !state.settings.read()?.system.experimental_cloudflare_bypass {
+        return Err(CommandError::Internal {
+            message: "the browser check bypass is experimental and turned off; enable it under Settings > System > Experimental".to_owned(),
+        });
+    }
+
     // One window label, so a second concurrent call would close and poll the
     // first one's window.
     let Ok(_guard) = state.challenge_lock.try_lock() else {

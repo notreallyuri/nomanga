@@ -148,6 +148,7 @@ pub fn run() {
             source::source_pages,
             source::install_extension,
             // cloudflare-style interstitials
+            challenge::challenge_bypass_known_unreliable,
             challenge::solve_challenge,
             challenge::cancel_challenge,
             // settings
