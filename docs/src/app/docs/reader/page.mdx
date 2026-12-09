@@ -1,6 +1,10 @@
+import { ScreenPreview } from "@/components/screens";
+
 # Reader & downloads
 
 The reader adapts to traditional manga pages, double-page spreads, and long vertical webtoons without reconfiguring everything per chapter.
+
+<ScreenPreview screen="reader" />
 
 ## Layouts & zoom
 
@@ -32,6 +36,8 @@ Any field left on `Inherit` falls back cleanly to the layer above.
 ## Offline downloads
 
 Chapters can be queued individually or in batches from any manga page and managed from **Downloads** in the navigation bar:
+
+<ScreenPreview screen="manga" />
 
 - **Queue persistence:** Pending downloads are recorded in SQLite before execution, so closing the app mid-batch resumes on the next launch.
 - **Controls:** Pause/resume the whole queue or cancel individual chapters without corrupting files — downloaded chapters stage outside the final directory and move into place atomically.

@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ScreenGallery } from "@/components/screen-gallery";
 import { SiteHeader } from "@/components/site-header";
 import {
   CornerTicks,
@@ -270,14 +271,14 @@ export default function Home() {
               <CornerTicks />
               <div className="panel overflow-hidden">
                 <Image
-                  alt="The nomanga library screen showing categorized manga shelves"
+                  alt="The nomanga library screen showing saved manga covers and unread badges"
                   className="w-full"
                   priority
                   src={libraryScreen}
                 />
               </div>
               <figcaption className="mt-3 font-display text-muted text-sm italic">
-                The library, with custom shelves and unread counts.
+                The library, with unread counts, filters, and custom shelves.
               </figcaption>
             </figure>
           </section>
@@ -322,16 +323,29 @@ export default function Home() {
               <CornerTicks />
               <div className="panel overflow-hidden">
                 <Image
-                  alt="The nomanga reader showing overlay controls and page scrubber"
+                  alt="The nomanga reader showing a manga page with minimal overlay controls"
                   className="w-full"
                   src={readerScreen}
                 />
               </div>
               <figcaption className="mt-3 font-display text-muted text-sm italic">
-                Full-bleed reading with per-series layout overrides and a quick
-                page scrubber.
+                Full-bleed reading with per-series layout overrides and minimal
+                overlay controls.
               </figcaption>
             </figure>
+          </section>
+
+          <SketchDivider />
+
+          <section className="py-16 sm:py-20">
+            <h2 className="max-w-2xl text-balance font-display font-semibold text-2xl tracking-tight sm:text-3xl">
+              Around the app
+            </h2>
+            <p className="mt-4 max-w-2xl text-base/7 text-muted">
+              Resume from Home, browse installed sources, manage chapters per
+              series, and tailor the interface theme to your taste.
+            </p>
+            <ScreenGallery />
           </section>
 
           <SketchDivider />
