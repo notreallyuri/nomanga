@@ -13,6 +13,10 @@ provides=("$_pkgname")
 conflicts=("$_pkgname")
 source=("git+https://github.com/notreallyuri/nomanga.git")
 sha256sums=('SKIP')
+# makepkg's -flto=auto turns the C half of libsqlite3-sys into GCC bitcode,
+# which rustc's linker cannot read, so the sqlx proc macro fails to load with
+# an undefined sqlite3_free.
+options=('!lto')
 
 # Derived from the newest v* tag rather than hardcoded, so this tracks releases
 # on its own: v0.1.0-12-gabc1234 becomes 0.1.0.r12.gabc1234. The fallback covers
