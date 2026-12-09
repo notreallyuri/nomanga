@@ -10,7 +10,7 @@ Sources — the websites manga and chapters are fetched from — are never compi
 
 - **Strict network isolation.** An extension cannot touch the filesystem or open arbitrary sockets. Every HTTP request runs through a host function that checks allowed domains on both the initial URL and any redirect hops.
 - **Identity is `(source_id, manga_id)`.** The extension ABI, SQLite tables, library shelves, reading progress, and offline downloads share the same natural keys with zero translation layer.
-- **No bundled content.** You choose which repositories to add. Adult packs ship in a separate repository so general users never see NSFW listings unless they add that catalog explicitly.
+- **No bundled content.** nomanga ships with no built-in sources; you choose which extension repositories or local `.wasm` files to add.
 - **Inspectable from the terminal.** [`nomanga-cli`](/docs/cli) exercises any extension headless and indexes static repositories for GitHub Pages.
 
 ## Where to go next

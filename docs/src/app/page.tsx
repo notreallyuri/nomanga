@@ -46,7 +46,7 @@ const features: Feature[] = [
   },
   {
     title: "Bring your own sources",
-    body: "Add extension packs with one link. Before installing anything, the app shows which websites a source can talk to.",
+    body: "Add extension repositories with a URL or deep link. Before installing anything, the app shows which websites a source can talk to.",
     icon: (
       <svg
         aria-hidden="true"
@@ -207,9 +207,9 @@ const quickLinks = [
   },
   {
     title: "Extensions",
-    body: "Add official packs in one click or paste your own repository URL.",
+    body: "Add extension repositories, load local .wasm files, and inspect allowed hosts.",
     href: "/docs/extensions",
-    action: "browse packs →",
+    action: "install guide →",
   },
   {
     title: "Guides",

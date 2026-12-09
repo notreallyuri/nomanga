@@ -1,21 +1,12 @@
-import { RepoCards } from "@/components/repo-cards";
-import { ExtensionsPreview } from "@/components/screens";
-
 # Installing extensions
 
-nomanga ships with no built-in sources. You add them by pointing the app at a **repository** — a static URL serving a JSON index of what a publisher offers.
+nomanga ships with no built-in sources. You add them by pointing the app at a **repository** — a static URL serving a JSON index of what a publisher offers — or by loading a local `.wasm` file directly.
 
-Open **Settings → Extensions**, expand **Repositories**, paste an index URL and press **Add**, or click **Open in nomanga** on a repository below. What that repository offers then appears under **Available**.
+## Adding a repository
 
-<ExtensionsPreview />
+Open **Settings → Extensions**, expand **Repositories**, paste a repository's `index.min.json` URL and press **Add**, or click **Open in nomanga** on a repository's web page (`nomanga://add-repo?url=…`).
 
-## Official packs
-
-Adult sources live in a separate repository by design: they stay invisible unless you add that second catalog explicitly, so no content filter is required on the main pack.
-
-<RepoCards />
-
-Each repository also serves a browsable HTML landing page at its root URL listing its declared hosts and providing an **Open in nomanga** button.
+Once added, available extensions appear under **Available** where you can inspect their declared host list and install them. Each repository's HTML landing page also lists its declared hosts and provides an **Open in nomanga** button.
 
 ## What you are trusting
 

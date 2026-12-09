@@ -15,7 +15,7 @@
 
 Sources — the sites manga is fetched from — are not baked into the app. They ship as WebAssembly plugins running inside an [Extism](https://extism.org) sandbox with an explicit allow-list of hostnames each extension may reach. The desktop app uses Tauri v2 and Leptos; everything below the UI is Rust.
 
-> **Status:** early but usable. The engine, extension ABI (`v5`–`v6`), host, SQLite persistence, library, multi-layout reader, offline downloads, history, backups, and folder sync are all in place. Official source packs live in [their own repositories](https://notreallyuri.github.io/nomanga/docs/extensions).
+> **Status:** early but usable. The engine, extension ABI (`v5`–`v6`), host, SQLite persistence, library, multi-layout reader, offline downloads, history, backups, and folder sync are all in place. nomanga ships with no built-in sources; see [Installing extensions](https://notreallyuri.github.io/nomanga/docs/extensions) to add repositories or local `.wasm` plugins.
 
 <div align="center">
 <img src="docs/src/screens/library.webp" alt="The library screen" width="820">

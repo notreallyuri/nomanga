@@ -287,7 +287,3 @@ The command normalizes to a 64×64 PNG `data:` URI and accepts a local file when
 - **Hotlink-protected images.** Many CDNs 403 without a `Referer`. The app's image proxy sends the source's `base_url` automatically; set custom headers in `pages()` when a CDN wants something else.
 - **Cookie-shielded CDNs.** `guest::set_cookie()` writes into the shared jar used by transport, the image proxy, and the download worker, carrying cookies from `pages()` over to image fetches.
 - **Test against saved HTML.** Keep HTML/JSON fixtures beside your source crate and unit-test parsers so site layout changes break fast in tests rather than silently in the app.
-
-## Complete examples
-
-[nomanga-extension-mainpack](https://github.com/notreallyuri/nomanga-extension-mainpack) covers a JSON API (MangaDex), HTML scraping (MangaPill), cursor pagination, and real-world sites.
