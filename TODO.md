@@ -8,13 +8,12 @@ What stands between `release-prep` and tagging `v0.1.0`. The client port and
 the React removal are done (see *Done → Client*); everything left is either a
 credential only the owner can make or a pipeline that has never run.
 
-- [ ] Exercise `update-manifest` with a throwaway pre-release tag (e.g.
-  `v0.1.0-rc.1`). The manual run (2026-12-09, run 48356597916) built and signed
-  all three platforms — both `.sig` files verify against the pubkey with
-  minisign — but `create-release`, the release upload and `update-manifest`
-  only run on a `v*` tag, so `latest.json` has never been generated. It expects
-  exactly one `*-setup.exe.sig` and one `*.app.tar.gz.sig`, which matches what
-  the run produced.
+- [x] The tag pipeline ran end to end on `v0.1.0-rc.2` (run 48396747103):
+  `create-release`, all three builds, `update-manifest` and the publish step
+  passed. The release is a public pre-release, and its `latest.json` lists
+  `windows-x86_64`, `darwin-x86_64` and `darwin-aarch64`. Since pre-releases are
+  never marked latest, the updater endpoint (`releases/latest/download`) still
+  ignores them.
 - [x] The Tauri CLI comes from `cargo binstall` (prebuilt) instead of a
   ~9-minute source build on every leg.
 - [x] macOS fix confirmed (run 48370947500): CI runs `trunk build --release`
