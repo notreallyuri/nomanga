@@ -8,8 +8,8 @@ use crate::components::settings::components::{
 };
 use crate::components::settings::sections::backup::BackupGroup;
 use crate::components::settings::sections::sync::SyncGroup;
-use crate::services::ipc;
 use crate::services::cache::{ImageCache, format_bytes};
+use crate::services::ipc;
 use crate::services::self_update::SelfUpdate;
 use crate::services::settings::SettingsStore;
 
@@ -194,7 +194,7 @@ fn ExperimentalBypass() -> impl IntoView {
         />
         <Show when=move || unreliable.get()>
             <p class="pb-4 text-destructive text-xs">
-                "On Linux this is known not to work reliably — the check window can render blank, especially under Wayland."
+                "On Linux this is known not to work reliably — the check window can render blank, especially under Wayland. Turning it on takes effect after a restart, and lowers rendering performance while it stays on."
             </p>
         </Show>
     }

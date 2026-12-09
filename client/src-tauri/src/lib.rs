@@ -37,7 +37,6 @@ pub struct AppState {
     pub challenge_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
-
 #[cfg(all(debug_assertions, target_os = "linux"))]
 fn unquote_dev_handler_exec() {
     let Ok(exe) = std::env::current_exe() else {
@@ -76,6 +75,31 @@ fn unquote_dev_handler_exec() {
     if fixed != contents.trim_end_matches('\n') {
         std::fs::write(&path, format!("{fixed}\n")).ok();
     }
+}
+
+#[cfg(target_os = "linux")]
+pub fn challenge_bypass_enabled_on_disk() -> bool {
+    let data_dir = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/share"))
+        });
+    let Some(data_dir) = data_dir else {
+        return false;
+    };
+    let Ok(raw) = std::fs::read_to_string(data_dir.join("com.no.manga").join("settings.json"))
+    else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|settings| {
+            settings
+                .pointer("/system/experimental_cloudflare_bypass")?
+                .as_bool()
+        })
+        .unwrap_or(false)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

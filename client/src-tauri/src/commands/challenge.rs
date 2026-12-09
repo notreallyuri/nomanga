@@ -2,17 +2,15 @@ use crate::{
     error::{CommandError, CommandResult},
     AppState,
 };
+pub use nomanga_dto::challenge::ChallengeOutcome;
 use nomanga_host::transport::is_host_allowed;
 use std::collections::HashSet;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
-pub use nomanga_dto::challenge::ChallengeOutcome;
 
 const LABEL: &str = "cf-challenge";
 const POLL: Duration = Duration::from_millis(400);
 const TIMEOUT: Duration = Duration::from_secs(180);
-
-
 
 #[tauri::command]
 pub fn challenge_bypass_known_unreliable() -> bool {
@@ -28,6 +26,12 @@ pub async fn solve_challenge(
     if !state.settings.read()?.system.experimental_cloudflare_bypass {
         return Err(CommandError::Internal {
             message: "the browser check bypass is experimental and turned off; enable it under Settings > System > Experimental".to_owned(),
+        });
+    }
+
+    if cfg!(target_os = "linux") && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        return Err(CommandError::Internal {
+            message: "restart nomanga to finish enabling the browser check bypass".to_owned(),
         });
     }
 
