@@ -17,12 +17,10 @@ credential only the owner can make or a pipeline that has never run.
   the run produced.
 - [x] The Tauri CLI comes from `cargo binstall` (prebuilt) instead of a
   ~9-minute source build on every leg.
-- [ ] Confirm the macOS fix. Under `cargo tauri build --target
-  universal-apple-darwin`, trunk's wasm build failed within seconds, twice,
-  with its error truncated — while the same cargo build run directly passed.
-  CI now runs `trunk build --release` itself and passes `beforeBuildCommand:""`
-  to Tauri, as the flake does. Root cause unconfirmed (suspect: an env var the
-  Tauri CLI sets for the universal target leaking into the wasm build).
+- [x] macOS fix confirmed (run 48370947500): CI runs `trunk build --release`
+  itself and passes `beforeBuildCommand:""` to Tauri, as the flake does. Run
+  through `cargo tauri build --target universal-apple-darwin`, trunk's wasm
+  build had failed twice with its error truncated; root cause not pinned down.
 - [ ] Run the Leptos client on macOS — the one platform it has never run on.
   Linux (Arch) and Windows ran local Leptos builds before the 2026-12-09
   changes; those changes are not OS-specific apart from self-update. The
