@@ -1,11 +1,14 @@
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 use nomanga_dto::settings::system::ImageCacheLimit;
+use serde_json::json;
 
 use crate::components::settings::components::{
     SettingAction, SettingGroup, SettingRow, SettingSelect, SettingSwitch,
 };
 use crate::components::settings::sections::backup::BackupGroup;
 use crate::components::settings::sections::sync::SyncGroup;
+use crate::services::ipc;
 use crate::services::cache::{ImageCache, format_bytes};
 use crate::services::self_update::SelfUpdate;
 use crate::services::settings::SettingsStore;
@@ -53,6 +56,10 @@ pub fn SystemSection() -> impl IntoView {
                 description="Show the Developer section for inspecting app state and database tables"
                 checked=store.bind(|s| s.system.developer_mode, |s, v| s.system.developer_mode = v)
             />
+        </SettingGroup>
+
+        <SettingGroup title="Experimental">
+            <ExperimentalBypass />
         </SettingGroup>
 
         <SettingGroup title="Backup">
@@ -161,5 +168,34 @@ fn ClearCache() -> impl IntoView {
             disabled=Signal::derive(move || cache.clearing.get() || cached.get() == 0)
             on_action=Callback::new(move |_| cache.clear())
         />
+    }
+}
+
+#[component]
+fn ExperimentalBypass() -> impl IntoView {
+    let store = SettingsStore::expect();
+    let unreliable = RwSignal::new(false);
+
+    spawn_local(async move {
+        if let Ok(flag) = ipc::call::<bool>("challenge_bypass_known_unreliable", json!({})).await {
+            unreliable.try_set(flag);
+        }
+    });
+
+    view! {
+        <SettingSwitch
+            label="Browser check bypass (unstable)"
+            description="Lets sources behind a Cloudflare browser check be verified in a separate window. Experimental and unstable: it may fail, hang, or show a blank window."
+            checked=store
+                .bind(
+                    |s| s.system.experimental_cloudflare_bypass,
+                    |s, v| s.system.experimental_cloudflare_bypass = v,
+                )
+        />
+        <Show when=move || unreliable.get()>
+            <p class="pb-4 text-destructive text-xs">
+                "On Linux this is known not to work reliably — the check window can render blank, especially under Wayland."
+            </p>
+        </Show>
     }
 }

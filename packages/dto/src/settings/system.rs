@@ -69,6 +69,7 @@ pub struct SystemSettings {
     pub category_lock_session: CategoryLockSession,
     pub category_lock_idle_minutes: u32,
     pub developer_mode: bool,
+    pub experimental_cloudflare_bypass: bool,
 }
 
 impl Default for SystemSettings {
@@ -85,6 +86,7 @@ impl Default for SystemSettings {
             category_lock_session: CategoryLockSession::default(),
             category_lock_idle_minutes: 5,
             developer_mode: false,
+            experimental_cloudflare_bypass: false,
         }
     }
 }

@@ -10,9 +10,11 @@ use crate::components::nc::select::*;
 use crate::components::nc::skeleton::Skeleton;
 use crate::components::nc::switch::Switch;
 use crate::components::settings::components::{SettingAction, SettingGroup, SettingRow};
+use crate::components::settings::SettingsTabs;
 use crate::components::settings::context::UISettingsContext;
 use crate::components::settings::sections::source_settings_form::ExtensionSettings;
 use crate::components::source_icon::SourceIcon;
+use crate::services::settings::SettingsStore;
 use crate::services::sources::Sources;
 
 const LIBRARY_DEFAULT: &str = "library-default";
@@ -411,6 +413,11 @@ fn SourceDetail(info: SourceInfo, sources: Sources) -> impl IntoView {
     let hide = flag(|p| p.hide_from_search, |p, v| p.hide_from_search = v);
 
     let has_challenge = info.challenge.is_some();
+    let bypass_enabled = Signal::derive(move || {
+        SettingsStore::expect()
+            .system()
+            .with(|s| s.experimental_cloudflare_bypass)
+    });
     let solving = RwSignal::new(false);
     let challenge_source = StoredValue::new(info.clone());
 
@@ -461,24 +468,46 @@ fn SourceDetail(info: SourceInfo, sources: Sources) -> impl IntoView {
 
             <Show when=move || has_challenge>
                 <SettingGroup title="Access">
-                    <SettingRow
-                        label="Browser check"
-                        description="Clear this source's browser check. The clearance lasts until the app is closed."
+                    <Show
+                        when=move || bypass_enabled.get()
+                        fallback=move || {
+                            view! {
+                                <SettingRow
+                                    label="Browser check"
+                                    description="This source sits behind a Cloudflare browser check. The experimental bypass is off; turn it on in System settings to try it."
+                                >
+                                    <Button
+                                        size=ButtonSize::Sm
+                                        variant=ButtonVariant::Outline
+                                        on_click=Callback::new(move |_| {
+                                            ui.set_active(SettingsTabs::System)
+                                        })
+                                    >
+                                        "Open System settings"
+                                    </Button>
+                                </SettingRow>
+                            }
+                        }
                     >
-                        <Button
-                            size=ButtonSize::Sm
-                            variant=ButtonVariant::Outline
-                            on_click=Callback::new(move |_| solving.set(true))
+                        <SettingRow
+                            label="Browser check (experimental)"
+                            description="Clear this source's browser check. Unstable: the clearance lasts until the app is closed."
                         >
-                            <Icon icon=SHIELD_CHECK />
-                            "Verify"
-                        </Button>
-                    </SettingRow>
+                            <Button
+                                size=ButtonSize::Sm
+                                variant=ButtonVariant::Outline
+                                on_click=Callback::new(move |_| solving.set(true))
+                            >
+                                <Icon icon=SHIELD_CHECK />
+                                "Verify"
+                            </Button>
+                        </SettingRow>
+                        <ChallengeDialog
+                            source=Signal::derive(move || Some(challenge_source.get_value()))
+                            open=solving
+                        />
+                    </Show>
                 </SettingGroup>
-                <ChallengeDialog
-                    source=Signal::derive(move || Some(challenge_source.get_value()))
-                    open=solving
-                />
             </Show>
 
             <SettingGroup title="Source settings">
