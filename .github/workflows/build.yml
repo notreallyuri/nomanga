@@ -86,14 +86,28 @@ jobs:
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
+      # Built on its own first because trunk truncates cargo's stderr: when the
+      # wasm build fails inside beforeBuildCommand the actual error is lost.
+      # trunk then finds it already built.
+      - name: Build the UI (wasm)
+        run: cargo build --target wasm32-unknown-unknown --release -p nomanga-client-ui --bin nomanga-client-ui
+
       # Only the Windows and macOS configs turn on updater artifacts, so the
       # Linux leg builds without a key; the variables are harmless there.
+      # Newlines are stripped because a key pasted into the secret with a
+      # trailing newline fails to decode ("Invalid symbol 10").
       - name: Build
-        run: cargo tauri build ${{ matrix.args }}
+        shell: bash
+        run: |
+          if [[ -n "$SIGNING_KEY" ]]; then
+            export TAURI_SIGNING_PRIVATE_KEY="$(printf '%s' "$SIGNING_KEY" | tr -d '\r\n')"
+          fi
+          export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(printf '%s' "$SIGNING_KEY_PASSWORD" | tr -d '\r\n')"
+          cargo tauri build ${{ matrix.args }}
         working-directory: client
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       # Attached to the release so publishing an extension repository does not
       # start with a several-minute compile of wasmtime.
