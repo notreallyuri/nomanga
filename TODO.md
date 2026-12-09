@@ -2,23 +2,92 @@
 
 ## Open
 
-### Extension distribution
+### Release blockers
 
-- [ ] Check for extension updates in the background, the way library updates
-  already do, instead of only on a visit to Settings → Extensions. The catalog
-  fetch and the version comparison both exist; what is missing is a schedule
-  and somewhere to surface "3 extensions have updates".
+What stands between `release-prep` and tagging `v0.1.0`. The client port and
+the React removal are done (see *Done → Client*); everything left is either a
+credential only the owner can make or a pipeline that has never run.
+
+- [ ] Self-update signing. The code is in (see *App self-update* below); it
+  cannot work until:
+  - `cargo tauri signer generate -w ~/.tauri/nomanga.key` is run — never commit
+    the key;
+  - its public half replaces `REPLACE_WITH_PUBLIC_KEY_FROM_cargo_tauri_signer_generate`
+    in `client/src-tauri/tauri.conf.json`;
+  - `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` exist as
+    GitHub secrets.
+- [ ] Dry-run `.github/workflows/build.yml` via `workflow_dispatch` before the
+  first tag. It was rewritten for the Leptos client (trunk +
+  `cargo tauri build`, no pnpm) and gained an `update-manifest` job that
+  assembles `latest.json`; none of it has run. Most likely to need a fix: the
+  manifest job expects exactly one `*-setup.exe.sig` and one `*.app.tar.gz.sig`
+  and runs `gh release download` against the draft.
+  Also slow: `cargo install tauri-cli` compiles from source on every run —
+  replace it with a prebuilt (`taiki-e/install-action` if it carries it, or a
+  cached binary).
+- [ ] Build the Arch package once from a clean clone. `PKGBUILD` now uses
+  `trunk` + `cargo tauri build --no-bundle`; trunk downloads tailwind,
+  wasm-bindgen and wasm-opt during `build()`, so it needs network there.
+- [ ] Manual pass of the app on Windows and macOS. The self-update path has
+  only ever been compiled on Linux with the cfg flipped by hand; it has never
+  compiled for, let alone run on, its real targets.
+- [ ] Guard in `build.yml` that the `v*` tag matches `tauri.conf.json`'s
+  `version`. `check()` compares against that field, so tagging `v0.2.0` with the
+  config left at `0.1.0` publishes a manifest nobody upgrades to.
+
+### App self-update
+
+Distinct from everything else filed under "Updates", which all means *library*
+updates — checking sources for new chapters. This section is the app updating
+itself. Keep the words apart in UI copy too.
+
+Implemented on `release-prep` (2026-12-09), following the decided platform
+split: Windows + macOS get `tauri-plugin-updater`, behind
+`#[cfg(any(target_os = "windows", target_os = "macos"))]` and a target-specific
+dependency, so the Linux binary carries no updater at all. Commands live in
+`client/src-tauri/src/commands/self_update.rs` (`self_update_supported`,
+`app_version`, `check_self_update`, `install_self_update`); the UI store is
+`client/src/services/self_update.rs`. `update_on_startup` now has its consumer:
+a silent background `check()` once settings load, surfacing an "Install and
+restart" toast. Settings → System shows the running version everywhere, and the
+switch plus a "Check for updates" button only where supported.
+`createUpdaterArtifacts` is set in `tauri.windows.conf.json` and
+`tauri.macos.conf.json`, not the base config, so Linux and AUR builds need no
+signing key. No capability grants the updater to the webview — the UI only
+calls the app's own commands — and `tauri-plugin-process` is not needed since
+`app.restart()` covers relaunch.
+
+- [ ] Download progress. Install shows only a "Downloading the update…" notice.
+- [ ] Decide the AUR shape (below) — Linux "delegates to pacman" only once
+  pacman can see a package.
+
+Prerequisite on the Linux side: "pacman handles it" is only true for a package
+pacman can see, and `packaging/arch/PKGBUILD` currently lives in this repo and
+nowhere else, so updating means re-running `makepkg -si` from a fresh clone.
+Needs a decision when published: `nomanga-git` tracks `main` and recompiles
+wasmtime on every commit and always looks newer than any tag, versus a
+`nomanga-bin` tracking release tags — friendlier, and cheap since CI already
+builds the binary (a plain tarball, or extracted from the `.deb`, which is the
+usual AUR pattern for Tauri apps).
 
 ### Cloudflare bypass
 
-NatoManga no longer needs this — the source moved to `manganato.gg`, which
-answers the app's own client ungated, so all its methods work without a bypass.
-It is no longer the test target and nothing ships blocked. What remains open is
-the general capability, for the next source that puts a managed challenge in
-front of a page the app has to read.
+Gated as **experimental** since 2026-12-09: `experimental_cloudflare_bypass` in
+`SystemSettings`, off by default on every platform, toggled under Settings →
+System → Experimental. With it off, `solve_challenge` refuses and a source that
+declares a challenge shows a hint pointing at the setting instead of the Verify
+button. On Linux the toggle carries a warning that the check window can render
+blank, especially under Wayland.
 
-- [ ] Finish the Cloudflare bypass. The harvesting path is **built**, end to
-  end, and unproven against a real gate:
+NatoManga no longer needs this — the source moved to `manganato.gg`, which
+answers the app's own client ungated. What remains open is the general
+capability, for the next source that puts a managed challenge in front of a
+page the app has to read.
+
+- [ ] Make it work on Linux (WebKitGTK). The challenge window can paint black
+  under Wayland; until it reliably solves there, it stays experimental.
+- [ ] Finish the bypass. The harvesting path is **built**, end to end, and
+  unproven against a real gate:
   - `Challenge { url, cookies }` is an optional field on `SourceInfo`
     (`packages/core/src/extension/source.rs`), additive at ABI 6 — an ABI 5
     extension emits none and reads as `None`, which is why `ABI_MIN_SUPPORTED`
@@ -28,17 +97,14 @@ front of a page the app has to read.
     separate window, poll the webview cookie store, and copy every named cookie
     — Domain and Path carried over, not just `name=value` — into the shared
     `reqwest::cookie::Jar` the transport, image proxy and download worker all
-    read. `challenge-dialog.tsx` drives it.
+    read. `client/src/components/challenge_dialog.rs` drives it.
   - A separate window rather than an embedded one because on Linux wry packs a
     child webview into the window's GtkBox, which ignores its bounds and lays
     out as a sibling of the app.
   - The jar is in-memory, so a clearance does not survive a restart. Persisting
     it is the open question, and it is a credential — it wants the care the
     debug export's redaction got.
-  - Still missing: a source that actually exercises it. Every installed source
-    now answers ungated, so `solve_challenge` has been run against a real
-    interstitial but never against one whose cleared cookie then had to carry a
-    real fetch.
+  - Still missing: a source that actually exercises it.
 
 - **Cookie harvesting alone is not sufficient in the general case. Measured
   against NatoManga 2026-07-30, before the domain move; do not re-derive it.**
@@ -67,344 +133,62 @@ front of a page the app has to read.
   back), or swap the HTTP stack for one that reproduces a browser's TLS
   fingerprint.
 
+### Extension distribution
+
+- [ ] Check for extension updates in the background, the way library updates
+  already do, instead of only on a visit to Settings → Extensions. The catalog
+  fetch and the version comparison both exist; what is missing is a schedule
+  and somewhere to surface "3 extensions have updates".
+
 ### Updates
 
 - [ ] Tray menu implementation.
 
-- [ ] Rework how the Library updates dialog groups its rows. It buckets by
-  `LibraryUpdate::found_at`, which is `cached_chapter.first_seen_at` — **when
-  this app first saw the chapter, not when it was published**. One sweep after a
-  gap therefore dumps the whole backlog into a single heading, and "Today" stops
-  meaning anything.
-  Measured 2026-09-03, right after the rate-limit fix let a sweep finish: of the
-  94 chapters then pending as updates, **78 across 16 series carried the same
-  discovery date**, against 6 the day before and 5 the day before that. The
-  heading is describing the app's own schedule, not the content.
-  **Do not "fix" it by grouping on `upload_date`.** That field is the scrape
-  date on at least one source: **5001 Weeb Central chapters are all stamped
-  `2024-09-07`**, and 698 Bleach chapters share one day. There is no trustworthy
-  per-chapter publication date to group by, so this needs either a different
-  organising idea (by series, by source, by unread count) or a per-source
-  upload-date fix in the extensions first — and the extension work has to come
-  first if the answer is dates.
+### Downloads
 
-### App self-update
+- [ ] Parallelise pages *within* a chapter. Chapters now download in parallel
+  (see *Done*); this is the other axis — same request budget, but the next
+  chapter to read finishes sooner. Needs the cancel check at the page loop to
+  move into the join, and the two compete for the same politeness budget, so
+  doing both means bounding N×M.
+- [ ] Image requests are unthrottled — `SourceMethod` has no `Image` variant.
+  Parallel downloads are the first time several requests hit one CDN at once,
+  which is what MadaraDex-style shields react to; the cap of 4 and the per-source
+  max of 2 are the only guard today.
 
-Distinct from everything else filed under "Updates", which all means *library*
-updates — checking sources for new chapters. This section is the app updating
-itself. Worth keeping the words apart in UI copy too.
+### Quality
 
-- [ ] Self-update on Windows and macOS via `tauri-plugin-updater`; on Linux,
-  delegate to the package manager and ship no updater at all.
-  The switch already exists and is wired to nothing: `update_on_startup` in
-  `SystemSettings` appears exactly four times in the tree — the field, its
-  default, the generated TS type, and the Switch in
-  `settings/sections/system.tsx` — with no consumer in Rust or TS. Its label
-  ("Check for app updates automatically when launched") already describes
-  `check()` semantics, so it is the intended consumer, not something to redefine.
-  Decided platform split, because the updater supports AppImage/tar.gz, `.app`
-  and MSI/NSIS but **not** deb, rpm or anything pacman-shaped:
-  - Windows + macOS get real in-place updates.
-  - Linux delegates to pacman. Gate with `#[cfg(any(target_os = "windows",
-    target_os = "macos"))]` rather than runtime detection, so the Linux binary
-    does not contain the updater path at all; AppImage then drops out of the
-    updater story entirely — no Linux artifact to generate, sign or list in the
-    manifest.
-  - Frontend needs one bit to decide whether to render the switch. A
-    `self_update_supported() -> bool` command returning
-    `cfg!(any(windows, macos))` is enough and avoids adding `plugin-os`.
-  - Deliberately **no** update nagging on Linux. An app that reports updates it
-    cannot install is the usual reason distro packagers patch updaters out, and
-    the AUR helper already reports it. Showing the running version in Settings
-    is enough.
-  Prerequisite on the Linux side: "pacman handles it" is only true for a package
-  pacman can see, and `packaging/arch/PKGBUILD` currently lives in this repo and
-  nowhere else, so updating means re-running `makepkg -si` from a fresh clone.
-  Needs a decision when published: `nomanga-git` tracks `main` and recompiles
-  wasmtime on every commit and always looks newer than any tag, versus a
-  `nomanga-bin` tracking release tags — friendlier, and cheap since CI already
-  builds the binary (a plain tarball, or extracted from the `.deb`, which is the
-  usual AUR pattern for Tauri apps).
-  The plugin side is six pieces: the dependency, registration beside the others
-  in `lib.rs`, `"updater:default"` in `capabilities/default.json`,
-  `bundle.createUpdaterArtifacts: true`, a `tauri signer generate` keypair
-  (pubkey in `plugins.updater.pubkey`, private half + password as GH secrets
-  exported into the existing Build step), and an endpoint. The pubkey is
-  compiled in, so the endpoint does not have to be trusted — a static
-  `latest.json` on the release is fine.
-  Four things `.github/workflows/build.yml` needs, none obvious:
-  - The macOS updater artifact is `bundle/macos/*.app.tar.gz`, **not** the dmg.
-    The workflow uploads only `dmg/*.dmg` today, so both the artifact globs and
-    the `gh release upload` list need the tarball.
-  - Every updatable artifact's `.sig` has to be uploaded too.
-  - The macOS build is `--target universal-apple-darwin`, one binary, but the
-    manifest still needs **both** `darwin-x86_64` and `darwin-aarch64` keys
-    pointing at the same url/signature. Miss one and half of Mac users silently
-    never see an update.
-  - Assemble `latest.json` in a job that `needs` the matrix — each platform job
-    only sees its own `.sig`, which is the same race `create-release` already
-    exists to avoid. Note `releases/latest/download/` does not resolve while the
-    release is a draft, so the current draft flow doubles as a staging gate.
-  - Guard that the `v*` tag matches `tauri.conf.json`'s `version`. `check()`
-    compares against that field, so tagging `v0.2.0` with the config left at
-    `0.1.0` publishes a manifest nobody upgrades to — in a path that only runs
-    when nobody is watching.
-  Two things already in our favour: `bundle.windows.nsis.installMode` is
-  `currentUser`, so a Windows update needs no elevation and the silent
-  install-and-relaunch really is silent (per-machine would throw a UAC prompt
-  into the middle of it); and macOS in-place update works without an Apple
-  certificate, since the plugin enforces its own minisign check rather than
-  Gatekeeper's — though users there are already past an unsigned-app prompt at
-  install, so Windows is where this pays off most.
-  Watch the version source of truth while the Arch package is git-based:
-  `pkgver()` derives `0.1.0.rN.gHASH` for pacman only, and the app still reports
-  `tauri.conf.json`'s `0.1.0`, so a build tracking `main` would be offered a
-  released `0.1.1` as an "update" while running newer code. Moot once Linux
-  carries no updater, but it is the reason the cfg gate is the mechanism rather
-  than a runtime check that could be flipped on.
-  Considered and dropped: a notify-only path (compare `tag_name` from the GitHub
-  releases API, open the release page with `plugin-opener`, no keypair and no CI
-  change) as a first step. It was attractive only because it also covers deb and
-  pacman installs — and with Linux delegating to the package manager, that
-  constituency is gone.
-
-### Client: React → Leptos
-
-Measured 2026-08-28 against `client/src`, not estimated: **139 files, 20,337
-lines**. The number that matters is smaller than that, because two large pieces
-are not ported at all.
-
-`components/ui/` is 32 files and 3,744 lines of shadcn, and **every one of them
-already exists in [nocomponents]** — `sonner` is its `toast` and `stepper` is
-its `timeline`; the other 30 match by name. Those files get deleted, not
-rewritten. `types/bindings.ts` is another 712 lines, generated by tauri-specta
-from the Rust commands — in a Leptos client those 83 types are not a binding
-layer at all, they are the structs `core` and `services` already define, and
-what is left is a thin `invoke` wrapper over 241 command names and 2 events.
-
-So the real figure is **~15,900 lines across 106 files**, and most of it is
-composition over components that exist. That is the whole argument for doing
-this: the expensive half was building a Leptos component library, and it is
-built.
-
-[nocomponents]: https://github.com/notreallyuri/nocomponents
-
-What each dependency becomes, so nothing has to be re-derived later:
-
-| React | Leptos |
-| --- | --- |
-| `@base-ui/react`, `components/ui/` | `nocomponents` (all 32 present) |
-| `@tanstack/react-table` | `data_table`, `TableSort`, `TableSelection` |
-| `@dnd-kit/{core,sortable,modifiers,utilities}` | `use_drag` |
-| `embla-carousel-react` | `carousel` (scroll snapping, not transforms) |
-| `cmdk` | `command` |
-| `sonner` | `toast` |
-| `next-themes` | `ThemeProvider` (`ui-theme` in localStorage) |
-| `@tanstack/react-form` | `noform` |
-| `@tanstack/react-router` | `leptos_router` |
-| `class-variance-authority`, `clsx`, `tailwind-merge` | `cn!` + `AsClass` |
-| `tw-animate-css` | `styles/animate.css` (nocli installs it) |
-| `@tanstack/react-query` | **nothing — see below** |
-
-Four things have no counterpart, and they are the whole of the risk:
-
-- [x] **A query layer.** **Settled 2026-09-01, and not as a generic
-  `QueryClient`.** The keyed-cache-with-prefix-invalidation design was dropped
-  in favour of one `Copy` context store per domain — `Library`, `Sources`,
-  `Extensions`, `SettingsStore`, `Downloads`, `ImageCache`, `Debug` — each a
-  struct of `RwSignal`s with `provide()` / `expect()` / `ensure_loaded()` /
-  `refresh()`, provided once in `providers/mod.rs`.
-  Why it came out smaller than the estimate: the 46 `invalidateQueries` calls
-  are not really 46 distinct keys. Each one means "refetch this domain", which
-  a store expresses as a method call on itself, so the prefix-matching that
-  made the generic design hard was never needed. `enabled` becomes a field the
-  effect reads (`Library::locked` is the first user, and it matters — a locked
-  category must not be fetched at all). `setQueryData` becomes a plain signal
-  write.
-  The one real cost: a store is not a cache. Nothing dedupes or expires, so a
-  screen that wants a short-lived, per-selection read does it outside the store
-  as a free `async fn` (`bulk_category_counts`, `categories_for_entry`,
-  `list_library`). Infinite search still has no home and is the one case that
-  may yet want pages accumulated rather than replaced.
-
-- [ ] **Icons.** 28 Phosphor plus 8 Lucide in use, against nocomponents' 29,
-  with little overlap. They are path data inside an `IconRoot`; port the ones
-  actually imported and no more. Hours, not days.
-
-- [ ] **The four Tauri plugins** — deep-link, dialog, opener, os. Their JS APIs
-  need wasm-bindgen wrappers, or `tauri-sys` where it covers them. `titlebar`,
-  `use-deep-link` and the sync/backup/extensions settings sections are the call
-  sites.
-
-- [ ] **The reader** (`routes/read.$sourceId.$mangaId.$chapterId.tsx`, 522
-  lines, plus `components/reader/`, 697). The one screen where WASM image
-  handling could force a redesign rather than a transliteration. Port it last,
-  once the shape of everything else is settled, so a redesign there costs
-  nothing already written.
-
-Then the port proper, in this order, because each layer is what the next one
-stands on:
-
-- [x] **1. Shell.** A Leptos CSR crate under Trunk inside the Tauri app, then
-  `cargo nocli init` for `globals.css` and `animate.css`, then `nocli
-  components add …` for the 32. Nothing app-specific yet.
-- [x] **2. IPC.** Done as `services/ipc.rs` — `call`/`call_unit` over
-  `serde_json::Value` args in camelCase, plus `listen`, the two file dialogs
-  and `convertFileSrc`. No codegen was needed: the commands are named at the
-  call site in each service.
-  The plan called for generating the wrapper, since tauri-specta proved the
-  surface is machine-derived. It turned out not to be worth it: the client-leptos
-  Tauri crate drops specta entirely, and the commands a screen actually calls
-  are few enough per domain that naming them at the call site reads better than
-  241 generated stubs would.
-- [x] **3. The query layer**, above.
-- [ ] **4. The 20 hooks** in `hooks/` and `hooks/services/`, 1,954 lines. Pure
-  logic over layers 2 and 3, no markup, so they port fast and they are what
-  makes the screens cheap.
-  **7 of 13 service hooks done** (2026-09-01): settings, sources, extensions,
-  downloads, image-cache, debug, library. Remaining: history, sync, backup,
-  repositories, source-settings, infinite-search. Of the standalone hooks,
-  `use-persistent-state` is `services/persist::persistent` and
-  `use-lock-session` + `lib/library-lock` are `services/category_lock`.
-- [ ] **5. The screens**, ~10,000 lines: `settings` (21 files), `browse` (13),
-  `library` (8), `nav` (7), `manga` (6). Settings first — it is the largest and
-  the most formulaic, so it is where the port's idioms get settled while the
-  work is boring.
-  **Settings done** (all 8 tabs). **Library done** (2026-09-01): card, list,
-  entry menu, lock gate, edit-categories, bulk-categories, manage-categories,
-  plus `manga/grid` and `library/visuals`. `nav` done. `browse` partial.
-  `library-action.tsx` is deliberately **not** ported with the rest of
-  `library/` — it is the manga screen's add-to-library control and nothing in
-  the library route imports it, so it travels with the manga vertical.
-- [ ] **6. The 9 routes**, 2,768 lines, reader last.
-  **`/library` done** (2026-09-01, 689 lines). Remaining: `index` (503),
-  `history` (367), `manga.$sourceId.$mangaId` (271), `browse/$sourceId` (162),
-  and the reader (522).
-- [ ] **7. The tail**: titlebar, deep links, packaging, and the pass where it
-  stops feeling subtly different.
-
-**Estimate: 10–14 working days.** Calibrated against this repo's own history
-rather than a general rate — the React client was written across 9 committing
-days (2026-07-22 → 2026-08-01) at ~1,750 hand-written lines a day, and
-nocomponents is 62,875 lines of Leptos over 11. A port skips every design
-decision that original work paid for and deletes 4,400 lines outright, so it
-should come in at or under the original. The query layer is the only item that
-could move the number.
-
-One caveat that is about quality rather than schedule: nocomponents has no
-tests over what renders, so all 45 feature components are verified by eye. At
-this pace that is where a regression hides, not in the typing.
-
-**Do this before the repo split, or as its first commit.** Splitting a React
-client out and then replacing it means moving code twice and rewriting the CI
-for both; porting in place and then moving is one move of a finished thing.
-Either way the Leptos client is what `nomanga-services` travels with — see
-*Release & distribution* below.
+- [ ] UI tests. Neither the client nor nocomponents tests what renders, so every
+  screen is verified by eye; that is where a regression hides.
 
 ### Release & distribution
 
 Versioning is settled as of 2026-07-30: every manifest reads `0.1.0`, and
-`[workspace.package]` in the root `Cargo.toml` now carries `version`, `license`
-and `repository` so a release is one edit. `core` and `sdk` keep their own
-versions — they are the pair a third party would pin, and the rest are one
-binary, so nothing resolves them by version. `pkgver()` derives from
-`git describe` rather than a hardcoded string, so the Arch package tracks
-releases on its own once a tag exists.
+`[workspace.package]` in the root `Cargo.toml` carries `version`, `license` and
+`repository` so a release is one edit. `core` and `sdk` keep their own
+versions — they are the pair a third party would pin. `pkgver()` derives from
+`git describe`, so the Arch package tracks releases on its own once a tag
+exists.
 
-- [ ] Tag `v0.1.0`. Held deliberately: the app is early and UX polishing comes
-  first. Note the tag *is* the release — `.github/workflows/build.yml` triggers
-  on `v*`, cuts a draft GitHub release and runs the three-platform build, so
-  pushing one is the moment this becomes publicly visible.
-
+- [ ] Tag `v0.1.0`, once *Release blockers* is empty. The tag *is* the release
+  — `build.yml` triggers on `v*`, cuts a draft GitHub release and runs the
+  three-platform build. `releases/latest/download/latest.json` only resolves
+  once that draft is published, so the draft doubles as a staging gate.
 - [ ] Publish to crates.io, in order: `core` → `host` → `sdk`. Only `core` has
-  to go first (the other two depend on it). Both `host` and `sdk` already carry
-  `version = "0.1.0"` on their `nomanga-core` path dependency, which cargo
-  requires before it will publish at all. `cli` still has `*` on its path deps,
-  so it would need the same treatment if `cargo install nomanga-cli` ever
-  becomes a goal.
-
+  to go first. Both `host` and `sdk` already carry `version = "0.1.0"` on their
+  `nomanga-core` path dependency. `cli` still has `*` on its path deps, so it
+  would need the same treatment if `cargo install nomanga-cli` becomes a goal.
 - [ ] Move the client to its own repository, taking `nomanga-services` with it.
-  The seam is reusable engine versus app: this repo keeps `core`, `sdk`, `host`
-  and `cli`; the client repo gets `nomanga-client` + `nomanga-services`, both
-  `publish = false`.
+  Unblocked now that the port is done and the React client is gone — it is one
+  move of a finished thing. The seam is reusable engine versus app: this repo
+  keeps `core`, `sdk`, `host` and `cli`; the client repo gets `nomanga-client`,
+  `nomanga-client-ui` and `nomanga-services`, all `publish = false`.
   Services stays off crates.io on purpose — its public API is really the app's
-  SQLite schema, so it churns with every feature, and SemVer on that is a
-  permanent tax for no external consumer. A split-out client can consume it by
-  git tag, the same way `docs/writing-a-source.md` already tells extension
-  authors to consume the SDK.
-  This is also what makes publishing `host` worth doing rather than optional:
-  the split client needs `core` and `host` from somewhere, and `cargo add` beats
-  git-pinning your own engine.
-  Travelling with services when it moves: the `.sqlx` offline cache, the
-  migrations, and `SQLX_OFFLINE: true` in CI — nothing left here touches sqlx.
-  The Tauri bundling, `packaging/arch/PKGBUILD`, `packaging/install-local.sh`
-  and the `.desktop` file go too; the CLI build step stays.
-
-### Downloads and updates
-
-- [ ] Declare real rate limits per source in the extension packs. Measured
-  2026-09-03: **every source in `dev.yuri.mainpack` reports `rate_limits: null`**
-  — weebcentral, mangadex, mangapill, natomanga, webtoons — because
-  `Source::rate_limits` defaults to `Vec::new()` and none of them override it.
-  The host used to take that literally and ran them flat out, which is what a
-  full library sweep was doing: 47 back-to-back `chapters()` calls, and Weeb
-  Central answered 27 of them with 429.
-  The host now floors any undeclared method at **1 request/second**
-  (`DEFAULT_REQUESTS` in `packages/host/src/rate_limit.rs`) and backs a source
-  off for its own `Retry-After` on a 429. That is a safety net, not a budget:
-  it is deliberately the politest thing that still works, and it applies to
-  every source equally.
-  So MangaDex — which publishes an API and documents 5 requests/second — is
-  currently held to one, and a 47-entry sweep takes ~47s where it could take
-  ~10. The fix is `rate_limits()` on each source in the pack, which lives in the
-  extensions repo, not here. Scrapes should stay at or below the floor; only a
-  source with a published budget should raise it.
-
-- [ ] Parallel chapter downloads, 1–4 at a time, configurable in System
-  settings. Today `worker` in `client/src-tauri/src/downloads.rs` is a single
-  `while let Some(job) = rx.recv()` loop, so a queued series downloads strictly
-  one chapter at a time.
-  Cheaper than it looks, because the two halves of a download are already
-  separate: only the page list goes through the plugin (`fetch_page_list` →
-  `handle.throttled(SourceMethod::Pages, …)`), while the images are fetched with
-  the host's own `reqwest::Client` and touch neither wasm nor the rate limiter.
-  The bookkeeping is already concurrency-shaped too — `queued`/`cancelled` are
-  keyed `(source_id, manga_id, chapter_id)` rather than "the current job",
-  `record_chapter` writes one independent row set per chapter, and
-  `DownloadsProvider` keeps a per-chapter map and derives `active` as a count,
-  so the queue dialog renders several `Downloading` rows with no UI change.
-  Shape: `worker` becomes a dispatcher whose current body moves into a task in a
-  `JoinSet`, awaiting `join_next()` while in-flight ≥ limit. Re-read the limit
-  from `state.settings` each iteration rather than caching it — `save_settings`
-  has no side-effect hooks, so that is what makes the setting apply without a
-  restart (raising it takes the next dispatch, lowering it drains). Keep pause
-  as "pauses between chapters" so it stays clear of the partial-file question.
-  `SystemSettings` is `#[serde(default)]`, so the new field needs no migration.
-  Three things to decide when building it:
-  - Page-list fetches still serialise per source. `with_plugin` holds a mutex
-    over the single wasm instance for the whole guest call, and *browsing shares
-    it* — a running queue makes search and chapter-list calls queue behind it.
-    Throughput is barely affected (one guest call per chapter vs. dozens of
-    images); "downloads make browsing feel sluggish" is the failure mode.
-  - Image requests are unthrottled — `SourceMethod` has no `Image` variant, and
-    the only thing keeping them polite today is that a chapter fetches its pages
-    one at a time. Concurrency N is the first time N simultaneous requests hit
-    one CDN, which is what the MadaraDex-style shields react to. Reason to cap
-    at 4 rather than exposing 8 or 16.
-  - A global cap can hand all slots to one host when two sources are queued. A
-    global N plus an implicit per-source max of 2 is politer and barely more
-    code; easier to build in now than to retrofit.
-  Minor: `db.rs` sets no journal mode and sqlx 0.9 deliberately leaves it alone,
-  so the pool is on the default rollback journal — one writer at a time. Two
-  chapters finishing together means one waits on the 5s busy timeout.
-  Transactions are short enough not to bite at N=4; `.journal_mode(Wal)` is the
-  answer if it ever does.
-  Alternative axis, not chosen: parallelising *pages within* one chapter. Same
-  request budget, but one chapter finishes 3× faster instead of three finishing
-  at once — usually the better feel when downloading the next chapter to read
-  now. Needs the cancel check at the page loop to move into the join. The two
-  compete for the same politeness budget, so doing both later means bounding
-  N×M.
+  SQLite schema, so SemVer on it is a permanent tax for no external consumer.
+  Travelling with services: the `.sqlx` offline cache, the migrations,
+  `SQLX_OFFLINE: true` in CI, the Tauri bundling, `packaging/arch/PKGBUILD`,
+  `packaging/install-local.sh`, the `.desktop` file, and now the updater
+  manifest job. The CLI build step stays.
 
 ### System
 
@@ -418,6 +202,36 @@ default.
     the topic with a real security surface.
 
 ## Done
+
+### Client
+
+- [x] React → Leptos port, finished and promoted (2026-12-09). The React client
+  (`client/`, pnpm/vite, tauri-specta bindings) is deleted and `client-leptos/`
+  moved to `client/`; the crates are `nomanga-client-ui` (Trunk, wasm) and
+  `nomanga-client` (Tauri). CI, `build.yml`, `flake.nix`, the PKGBUILD and the
+  docs build the Leptos client. Data layer: one `Copy` context store per domain
+  in place of a query client (`providers/mod.rs`); IPC is `services/ipc.rs`
+  with commands named at the call site, no codegen.
+- [x] Library updates dialog groups by series, not by discovery date. Rows used
+  to bucket on `found_at` (= `cached_chapter.first_seen_at`, when the app first
+  saw the chapter), so one sweep after a gap put the whole backlog under
+  "Today". `upload_date` was not an option — it is the scrape date on some
+  sources (5001 Weeb Central chapters stamped `2024-09-07`). `LibraryUpdate` now
+  carries its pending chapters; groups order by newest `found_at`, chapters by
+  number descending.
+
+### Downloads
+
+- [x] Parallel chapter downloads, 1–4 at a time (default 2), set in Settings →
+  Downloads (`concurrent_downloads`, clamped by `SystemSettings::sanitize`).
+  The worker is a dispatcher over a `JoinSet` that re-reads the limit each
+  iteration, so changes apply without a restart, with an implicit per-source
+  max of 2 so one host cannot take every slot. Pause still means "between
+  chapters".
+- [x] Per-source rate limits are declared in the extension packs: MangaDex,
+  Mangapill, NatoManga and Webtoons override `rate_limits()`. Weeb Central does
+  not and stays on the host's 1 request/second floor
+  (`packages/host/src/rate_limit.rs`), which is right for a scrape.
 
 ### Browse
 
