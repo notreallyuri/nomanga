@@ -86,9 +86,14 @@ jobs:
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
+      # Only the Windows and macOS configs turn on updater artifacts, so the
+      # Linux leg builds without a key; the variables are harmless there.
       - name: Build
         run: cargo tauri build ${{ matrix.args }}
         working-directory: client
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       # Attached to the release so publishing an extension repository does not
       # start with a several-minute compile of wasmtime.
@@ -115,7 +120,10 @@ jobs:
             ${{ matrix.bundle }}/appimage/*.AppImage
             ${{ matrix.bundle }}/dmg/*.dmg
             ${{ matrix.bundle }}/nsis/*.exe
+            ${{ matrix.bundle }}/nsis/*.exe.sig
             ${{ matrix.bundle }}/msi/*.msi
+            ${{ matrix.bundle }}/macos/*.app.tar.gz
+            ${{ matrix.bundle }}/macos/*.app.tar.gz.sig
             dist/nomanga-cli-*
           if-no-files-found: error
 
@@ -130,7 +138,10 @@ jobs:
             "$BUNDLE"/appimage/*.AppImage
             "$BUNDLE"/dmg/*.dmg
             "$BUNDLE"/nsis/*.exe
+            "$BUNDLE"/nsis/*.exe.sig
             "$BUNDLE"/msi/*.msi
+            "$BUNDLE"/macos/*.app.tar.gz
+            "$BUNDLE"/macos/*.app.tar.gz.sig
             dist/nomanga-cli-*
           )
           [[ ${#files[@]} -gt 0 ]] || { echo "no bundles found under $BUNDLE" >&2; exit 1; }
@@ -138,3 +149,57 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ matrix.bundle }}
+
+  # One job after every build, rather than each build job merging its own
+  # platform into latest.json: two jobs finishing together would each read the
+  # old file and the later upload would drop the other's entry.
+  update-manifest:
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Generate latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${GITHUB_REF_NAME#v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+
+          mkdir sigs
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir sigs --pattern '*.sig'
+
+          shopt -s nullglob
+          windows=(sigs/*-setup.exe.sig)
+          macos=(sigs/*.app.tar.gz.sig)
+          [[ ${#windows[@]} -eq 1 ]] || { echo "expected one NSIS signature, found ${#windows[@]}" >&2; exit 1; }
+          [[ ${#macos[@]} -eq 1 ]] || { echo "expected one macOS signature, found ${#macos[@]}" >&2; exit 1; }
+
+          win_file="$(basename "${windows[0]}" .sig)"
+          mac_file="$(basename "${macos[0]}" .sig)"
+          notes="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+
+          jq -n \
+            --arg version "$version" \
+            --arg notes "$notes" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg win_sig "$(cat "${windows[0]}")" \
+            --arg win_url "$base/$win_file" \
+            --arg mac_sig "$(cat "${macos[0]}")" \
+            --arg mac_url "$base/$mac_file" \
+            '{
+              version: $version,
+              notes: $notes,
+              pub_date: $date,
+              platforms: {
+                "windows-x86_64": { signature: $win_sig, url: $win_url },
+                "darwin-aarch64": { signature: $mac_sig, url: $mac_url },
+                "darwin-x86_64": { signature: $mac_sig, url: $mac_url }
+              }
+            }' > latest.json
+
+          gh release upload "$GITHUB_REF_NAME" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

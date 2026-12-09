@@ -13,6 +13,7 @@ use crate::services::downloads::Downloads;
 use crate::services::extensions::Extensions;
 use crate::services::history::History;
 use crate::services::library::Library;
+use crate::services::self_update::SelfUpdate;
 use crate::services::settings::SettingsStore;
 use crate::services::sources::Sources;
 use crate::services::toast::{announce_startup_warnings, watch_stores};
@@ -54,6 +55,7 @@ fn Bridge(children: Children) -> impl IntoView {
     Debug::provide();
     CallLog::provide();
     LibraryLock::provide();
+    let app_update = SelfUpdate::provide();
 
     DeepLink::provide().start();
     webview_guards::install();
@@ -80,6 +82,26 @@ fn Bridge(children: Children) -> impl IntoView {
 
         if check {
             library.refresh(RefreshScope::All, false, true);
+        }
+    });
+
+    let update_checked = StoredValue::new(false);
+    Effect::new(move |_| {
+        if update_checked.get_value() || !app_update.supported.get() {
+            return;
+        }
+
+        let Some(check) = store
+            .settings
+            .with(|settings| settings.as_ref().map(|s| s.system.update_on_startup))
+        else {
+            return;
+        };
+
+        update_checked.set_value(true);
+
+        if check {
+            app_update.check_on_startup();
         }
     });
 

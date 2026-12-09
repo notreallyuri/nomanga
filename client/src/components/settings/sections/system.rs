@@ -2,11 +2,12 @@ use leptos::prelude::*;
 use nomanga_dto::settings::system::ImageCacheLimit;
 
 use crate::components::settings::components::{
-    SettingAction, SettingGroup, SettingSelect, SettingSwitch,
+    SettingAction, SettingGroup, SettingRow, SettingSelect, SettingSwitch,
 };
 use crate::components::settings::sections::backup::BackupGroup;
 use crate::components::settings::sections::sync::SyncGroup;
 use crate::services::cache::{ImageCache, format_bytes};
+use crate::services::self_update::SelfUpdate;
 use crate::services::settings::SettingsStore;
 
 const CACHE_LIMITS: [ImageCacheLimit; 5] = [
@@ -43,12 +44,7 @@ pub fn SystemSection() -> impl IntoView {
 
     view! {
         <SettingGroup title="General">
-            <SettingSwitch
-                label="Update on startup"
-                description="Check for app updates automatically when launched"
-                checked=store
-                    .bind(|s| s.system.update_on_startup, |s, v| s.system.update_on_startup = v)
-            />
+            <AppUpdates />
         </SettingGroup>
 
         <SettingGroup title="Advanced">
@@ -85,6 +81,54 @@ pub fn SystemSection() -> impl IntoView {
             />
             <ClearCache />
         </SettingGroup>
+    }
+}
+
+#[component]
+fn AppUpdates() -> impl IntoView {
+    let store = SettingsStore::expect();
+    let app = SelfUpdate::expect();
+
+    let version = Signal::derive(move || app.version.get().unwrap_or_else(|| "unknown".to_owned()));
+
+    view! {
+        <SettingRow label="Version" description="The version of nomanga that is running">
+            <span class="text-sm text-muted-foreground">{move || version.get()}</span>
+        </SettingRow>
+
+        <Show when=move || app.supported.get()>
+            <SettingSwitch
+                label="Check for app updates automatically when launched"
+                checked=store
+                    .bind(|s| s.system.update_on_startup, |s, v| s.system.update_on_startup = v)
+            />
+            <SettingAction
+                label="App updates"
+                description=Signal::derive(move || match app.available.get() {
+                    Some(info) => format!("Version {} is available.", info.version),
+                    None => "Look for a newer version of nomanga.".to_owned(),
+                })
+                action_label=Signal::derive(move || {
+                    if app.installing.get() {
+                        "Installing…".to_owned()
+                    } else if app.checking.get() {
+                        "Checking…".to_owned()
+                    } else if app.available.get().is_some() {
+                        "Install and restart".to_owned()
+                    } else {
+                        "Check for updates".to_owned()
+                    }
+                })
+                disabled=Signal::derive(move || app.checking.get() || app.installing.get())
+                on_action=Callback::new(move |_| {
+                    if app.available.get_untracked().is_some() {
+                        app.install();
+                    } else {
+                        app.check_manually();
+                    }
+                })
+            />
+        </Show>
     }
 }
 

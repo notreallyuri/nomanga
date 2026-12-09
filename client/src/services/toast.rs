@@ -11,6 +11,7 @@ use crate::services::extensions::Extensions;
 use crate::services::history::History;
 use crate::services::ipc;
 use crate::services::library::Library;
+use crate::services::self_update::SelfUpdate;
 use crate::services::settings::SettingsStore;
 use crate::services::sources::Sources;
 
@@ -31,6 +32,7 @@ pub fn watch_stores() {
     let debug = Debug::expect();
     let calls = CallLog::expect();
     let lock = LibraryLock::expect();
+    let app_update = SelfUpdate::expect();
 
     for slot in [
         settings.error,
@@ -43,6 +45,7 @@ pub fn watch_stores() {
         debug.error,
         calls.error,
         lock.error,
+        app_update.error,
     ] {
         announce(slot);
     }
@@ -54,6 +57,7 @@ pub fn watch_stores() {
         debug.notice,
         calls.notice,
         lock.notice,
+        app_update.notice,
     ] {
         drain(slot);
     }
